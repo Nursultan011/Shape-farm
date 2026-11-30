@@ -79,7 +79,9 @@ func get_board() -> Node2D:
 func _build_hud() -> void:
 	_hud_bg = Control.new()
 	_hud_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_bg.material = Baked.material()
 	_hud_bg.draw.connect(_draw_hud_bg)
+	Baked.watch(_hud_bg)
 	add_child(_hud_bg)
 	_goals_box = UiKit.hbox(4)
 	add_child(_goals_box)
@@ -90,7 +92,9 @@ func _build_hud() -> void:
 		goal_slots[String(k)] = slot
 	_moves_badge = Control.new()
 	_moves_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_moves_badge.material = Baked.material()
 	_moves_badge.draw.connect(_draw_moves_badge)
+	Baked.watch(_moves_badge)
 	add_child(_moves_badge)
 	_moves_title = UiKit.label("ХОДЫ", 18)
 	_moves_badge.add_child(_moves_title)
@@ -234,27 +238,44 @@ func _layout() -> void:
 		tutorial.relayout()
 
 
+## Фон панели целиком запекается (5 скруглённых прямоугольников + «ЦЕЛИ» → 1 текстура).
 func _draw_hud_bg() -> void:
-	var r := Rect2(Vector2.ZERO, _hud_bg.size)
-	UiKit.draw_round_rect(_hud_bg, Rect2(r.position + Vector2(0, 8), r.size), 34, Color(0.17, 0.05, 0.35, 0.3))
-	UiKit.draw_round_rect(_hud_bg, r.grow(5), 38, Icons.OL)
-	UiKit.draw_round_rect(_hud_bg, r, 34, Color("#7a4cff"))
-	UiKit.draw_round_rect(_hud_bg, Rect2(r.position + Vector2(8, 8), r.size - Vector2(16, 20)), 28, Color("#fff7e8"))
-	UiKit.draw_round_rect(_hud_bg, Rect2(r.position + Vector2(8, 8), Vector2(r.size.x - 16, 30)), 22, Color(1, 1, 1, 0.6))
+	var sz := _hud_bg.size
+	if sz.x <= 0.0:
+		return
+	var pad := 10.0
+	Baked.draw_baked(_hud_bg, "hud_bg:%.1f:%.1f" % [sz.x, sz.y], Rect2(-Vector2(pad, pad), sz + Vector2(pad, pad * 2.0)), func(ci: CanvasItem) -> void:
+		ci.draw_set_transform(Vector2(pad, pad), 0.0, Vector2.ONE)
+		_hud_bg_art(ci, sz))
+
+
+static func _hud_bg_art(ci: CanvasItem, sz: Vector2) -> void:
+	var r := Rect2(Vector2.ZERO, sz)
+	UiKit.draw_round_rect(ci, Rect2(r.position + Vector2(0, 8), r.size), 34, Color(0.17, 0.05, 0.35, 0.3))
+	UiKit.draw_round_rect(ci, r.grow(5), 38, Icons.OL)
+	UiKit.draw_round_rect(ci, r, 34, Color("#7a4cff"))
+	UiKit.draw_round_rect(ci, Rect2(r.position + Vector2(8, 8), r.size - Vector2(16, 20)), 28, Color("#fff7e8"))
+	UiKit.draw_round_rect(ci, Rect2(r.position + Vector2(8, 8), Vector2(r.size.x - 16, 30)), 22, Color(1, 1, 1, 0.6))
 	var f := UiKit.font(800)
-	_hud_bg.draw_string(f, Vector2(24, 34), "ЦЕЛИ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Palette.INK_SOFT)
+	ci.draw_string(f, Vector2(24, 34), "ЦЕЛИ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Palette.INK_SOFT)
 
 
+## Значок ходов: две запечённые версии (синяя / красная при ≤5 ходах).
 func _draw_moves_badge() -> void:
-	var c := _moves_badge.size * 0.5
+	var sz := _moves_badge.size
 	var low := _moves_left <= 5
+	Baked.draw_baked(_moves_badge, "moves_badge:%s:%.1f:%.1f" % [low, sz.x, sz.y], Rect2(Vector2.ZERO, sz + Vector2(0, 8)), func(ci: CanvasItem) -> void:
+		_moves_badge_art(ci, sz * 0.5, low))
+
+
+static func _moves_badge_art(ci: CanvasItem, c: Vector2, low: bool) -> void:
 	var col := Color("#ff4d5e") if low else Color("#3fa9ff")
-	_moves_badge.draw_circle(c + Vector2(0, 6), 74, Color(0.17, 0.05, 0.35, 0.35))
-	_moves_badge.draw_circle(c, 74, Icons.OL)
-	_moves_badge.draw_circle(c, 68, Color.WHITE)
-	_moves_badge.draw_circle(c, 61, col.darkened(0.25))
-	_moves_badge.draw_circle(c + Vector2(0, -4), 58, col)
-	_moves_badge.draw_colored_polygon(Icons.ellipse_pts(c + Vector2(-14, -34), 30, 14, 20), Color(1, 1, 1, 0.35))
+	ci.draw_circle(c + Vector2(0, 6), 74, Color(0.17, 0.05, 0.35, 0.35))
+	ci.draw_circle(c, 74, Icons.OL)
+	ci.draw_circle(c, 68, Color.WHITE)
+	ci.draw_circle(c, 61, col.darkened(0.25))
+	ci.draw_circle(c + Vector2(0, -4), 58, col)
+	ci.draw_colored_polygon(Icons.ellipse_pts(c + Vector2(-14, -34), 30, 14, 20), Color(1, 1, 1, 0.35))
 
 
 # ---------------------------------------------------------------------
@@ -266,9 +287,11 @@ func _on_moves_changed(m: int) -> void:
 		moves_made += 1
 		if tutorial != null and is_instance_valid(tutorial) and tutorial.mode == "swap":
 			tutorial.dismiss()
+	var was_low := _moves_left <= 5
 	_moves_left = m
 	moves_label.text = str(m)
-	_moves_badge.queue_redraw()
+	if (m <= 5) != was_low:
+		_moves_badge.queue_redraw()
 	var low := m <= 5
 	if low:
 		_start_moves_pulse()

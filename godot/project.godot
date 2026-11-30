@@ -22,6 +22,7 @@ config/icon="res://icon.svg"
 
 [autoload]
 
+ArtCache="*res://scripts/core/art_cache.gd"
 Game="*res://scripts/game.gd"
 Bridge="*res://scripts/bridge.gd"
 Sfx="*res://scripts/audio/sfx.gd"

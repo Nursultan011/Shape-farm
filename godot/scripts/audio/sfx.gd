@@ -1,24 +1,50 @@
 extends Node
 ## Autoload «Sfx»: процедурный синтезатор звуков (без аудиофайлов).
-## Каждый звук генерируется в AudioStreamWAV при первом использовании и кэшируется.
 ## play(name, pitch) — для UI и сигнала Board.sfx(name, pitch). Учитывает настройки Game.
-## В headless (dummy-аудио) всё работает так же, просто без вывода.
+##
+## Производительность (раньше каждый первый play() синтезировал звук в главном потоке → фризы
+## до 110 мс, музыка ~370 мс):
+##  * Все звуки синтезируются в фоне (WorkerThreadPool) сразу после старта, по приоритету:
+##    частые игровые звуки → UI → редкие → музыка последней.
+##  * play() никогда не блокирует: если звук ещё не готов — тихо пропускаем.
+##  * Готовые PCM-данные кэшируются в user://sfx_cache/ (с версией) — следующие запуски
+##    загружают их с диска за миллисекунды (тоже в фоне).
+##  * Синтез ускорен: без вызовов функций на каждый сэмпл, огибающая — умножением,
+##    упаковка в 16 бит — парами сэмплов через PackedInt32Array.
+## В headless (dummy-аудио) всё работает так же, просто без вывода (музыка не синтезируется).
 
 const RATE := 22050
+const MUSIC_RATE := 16000
 const POOL_SIZE := 12
+## Поднять при любом изменении синтеза — кэш на диске станет недействительным.
+const SYNTH_VERSION := 2
+const CACHE_DIR := "user://sfx_cache"
+const CACHE_MAGIC := 0x31584653   # "SFX1"
 
-var _cache: Dictionary = {}
+## Порядок фонового синтеза: сначала то, что звучит в первые секунды игры.
+const PRIORITY := ["click", "popup", "pop", "swap", "land", "bad", "create", "rocket", "boom",
+	"sparkle", "star", "coin", "whoosh", "rainbow", "propeller", "big_boom", "hay", "ice", "grass",
+	"carrot", "praise", "hammer", "win", "lose", "unlock", "chest", "music_loop"]
+
+var _cache: Dictionary = {}          ## key -> AudioStreamWAV (только главный поток)
+var _ready_pcm: Dictionary = {}      ## key -> PackedByteArray (пишет фоновый поток, под _mutex)
+var _mutex := Mutex.new()
+var _task_id := -1
+var _quit := false
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _music: AudioStreamPlayer
-var _rng := RandomNumberGenerator.new()
 var _last_play: Dictionary = {}
 var played_log: Array[String] = []   # для тестов
+var skipped_not_ready := 0           # сколько play() пропущено, т.к. звук ещё не готов
+var stats := {"synth_ms": 0.0, "disk_ms": 0.0, "from_disk": 0, "synthesized": 0, "done_ms": -1.0}
+var _start_ms := 0
+var _headless := false
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_rng.seed = 4242
+	_headless = DisplayServer.get_name() == "headless"
 	for i in POOL_SIZE:
 		var p := AudioStreamPlayer.new()
 		p.bus = "Master"
@@ -28,21 +54,57 @@ func _ready() -> void:
 	_music.volume_db = -14.0
 	add_child(_music)
 	Game.settings_changed.connect(_apply_settings)
-	# Музыку синтезируем после первого кадра, чтобы не тормозить старт.
-	if DisplayServer.get_name() != "headless":
-		get_tree().create_timer(0.6).timeout.connect(_apply_settings)
+	set_process(false)
+	_start_ms = Time.get_ticks_msec()
+	_task_id = WorkerThreadPool.add_task(_worker, false, "Sfx synth")
+	if not _headless:
+		_apply_settings()
+
+
+func _exit_tree() -> void:
+	_quit = true
+	if _task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task_id)
+		_task_id = -1
+
+
+## Все звуки готовы (фоновая работа завершена).
+func all_ready() -> bool:
+	return float(stats["done_ms"]) >= 0.0
+
+
+func is_ready(key: String) -> bool:
+	if _cache.has(key):
+		return true
+	_mutex.lock()
+	var r := _ready_pcm.has(key)
+	_mutex.unlock()
+	return r
 
 
 func _apply_settings() -> void:
-	var want := bool(Game.setting("music")) and DisplayServer.get_name() != "headless"
+	var want := bool(Game.setting("music")) and not _headless
 	if want and not _music.playing:
-		_music.stream = _stream("music_loop")
+		var s := _get_ready("music_loop")
+		if s == null:
+			set_process(true)   # дождёмся фонового синтеза
+			return
+		_music.stream = s
 		_music.play()
 	elif not want and _music.playing:
 		_music.stop()
 
 
-## Проиграть звук. pitch — множитель высоты (каскады повышают тон).
+func _process(_d: float) -> void:
+	if not bool(Game.setting("music")) or _headless:
+		set_process(false)
+		return
+	if is_ready("music_loop"):
+		set_process(false)
+		_apply_settings()
+
+
+## Проиграть звук. pitch — множитель высоты (каскады повышают тон). Никогда не блокирует.
 func play(sound_name: String, pitch: float = 1.0, volume_db: float = 0.0) -> void:
 	played_log.append(sound_name)
 	if played_log.size() > 64:
@@ -54,10 +116,14 @@ func play(sound_name: String, pitch: float = 1.0, volume_db: float = 0.0) -> voi
 	var now := Time.get_ticks_msec()
 	if now - int(_last_play.get(key, -1000)) < 25:
 		return
+	var stream := _get_ready(key)
+	if stream == null:
+		skipped_not_ready += 1
+		return
 	_last_play[key] = now
 	var p := _players[_next]
 	_next = (_next + 1) % _players.size()
-	p.stream = _stream(key)
+	p.stream = stream
 	p.pitch_scale = clampf(pitch, 0.25, 4.0)
 	p.volume_db = volume_db + float(_VOLUME.get(key, 0.0))
 	p.play()
@@ -112,300 +178,427 @@ func _resolve(sound_name: String) -> String:
 	return "pop"
 
 
-func _stream(key: String) -> AudioStreamWAV:
+## Готовый поток или null (без блокировки).
+func _get_ready(key: String) -> AudioStreamWAV:
 	if _cache.has(key):
 		return _cache[key]
-	var s := _synth(key)
-	_cache[key] = s
-	return s
+	_mutex.lock()
+	var pcm: Variant = _ready_pcm.get(key)
+	_mutex.unlock()
+	if pcm == null:
+		return null
+	var w := _wrap(key, pcm)
+	_cache[key] = w
+	return w
 
 
-# ---------------------------------------------------------------------
-# Синтез
-# ---------------------------------------------------------------------
-
-func _synth(key: String) -> AudioStreamWAV:
-	var buf := PackedFloat32Array()
-	match key:
-		"pop":
-			buf = _tone_sweep(620.0, 340.0, 0.09, 0.9, "sine", 0.004)
-			_mix(buf, _noise(0.02, 0.25, 0.0), 0)
-		"swap":
-			buf = _noise_sweep(0.13, 0.35, 1500.0, 4000.0)
-		"bad":
-			buf = _tone_sweep(220.0, 180.0, 0.09, 0.7, "triangle", 0.005)
-			_mix(buf, _tone_sweep(200.0, 150.0, 0.11, 0.7, "triangle", 0.005), int(0.11 * RATE))
-		"land":
-			buf = _tone_sweep(180.0, 120.0, 0.05, 0.5, "sine", 0.002)
-		"whoosh":
-			buf = _noise_sweep(0.28, 0.5, 600.0, 5000.0)
-		"rocket":
-			buf = _noise_sweep(0.32, 0.45, 800.0, 6000.0)
-			_mix(buf, _tone_sweep(300.0, 1200.0, 0.3, 0.35, "square", 0.01), 0)
-		"boom":
-			buf = _tone_sweep(110.0, 38.0, 0.45, 1.0, "sine", 0.003)
-			_mix(buf, _noise_lp(0.4, 0.8, 0.12), 0)
-		"big_boom":
-			buf = _tone_sweep(90.0, 28.0, 0.8, 1.0, "sine", 0.004)
-			_mix(buf, _noise_lp(0.75, 0.9, 0.08), 0)
-			_mix(buf, _tone_sweep(160.0, 60.0, 0.4, 0.4, "triangle", 0.004), int(0.05 * RATE))
-		"rainbow":
-			var notes := [1046.5, 1318.5, 1568.0, 2093.0, 2637.0, 3136.0]
-			buf = PackedFloat32Array()
-			buf.resize(int(0.75 * RATE))
-			for i in notes.size():
-				_mix(buf, _tone(notes[i], 0.35, 0.35, "sine", 0.003, 6.0), int(i * 0.06 * RATE))
-		"propeller":
-			buf = _tone(140.0, 0.35, 0.35, "square", 0.01, 3.0)
-			_tremolo(buf, 28.0)
-			_mix(buf, _noise_sweep(0.35, 0.2, 2000.0, 3000.0), 0)
-		"hay":
-			buf = _noise_lp(0.14, 0.7, 0.25)
-			_mix(buf, _tone_sweep(260.0, 200.0, 0.08, 0.3, "triangle", 0.002), 0)
-		"ice":
-			buf = _tone(2400.0, 0.12, 0.35, "sine", 0.001, 18.0)
-			_mix(buf, _tone(3100.0, 0.1, 0.25, "sine", 0.001, 20.0), int(0.03 * RATE))
-			_mix(buf, _noise(0.06, 0.35, 0.0), 0)
-		"grass":
-			buf = _tone_sweep(500.0, 700.0, 0.1, 0.45, "triangle", 0.003)
-		"carrot":
-			buf = _tone_sweep(400.0, 900.0, 0.12, 0.55, "triangle", 0.003)
-			_mix(buf, _tone(1200.0, 0.15, 0.4, "sine", 0.002, 10.0), int(0.1 * RATE))
-		"create":
-			buf = _tone_sweep(500.0, 1500.0, 0.18, 0.5, "triangle", 0.004)
-			_mix(buf, _tone(1760.0, 0.2, 0.3, "sine", 0.002, 9.0), int(0.15 * RATE))
-		"praise":
-			buf = PackedFloat32Array()
-			buf.resize(int(0.5 * RATE))
-			for f in [523.25, 659.25, 783.99, 1046.5]:
-				_mix(buf, _tone(f, 0.45, 0.22, "triangle", 0.005, 5.0), 0)
-		"hammer":
-			buf = _noise_lp(0.1, 0.8, 0.35)
-			_mix(buf, _tone_sweep(900.0, 500.0, 0.08, 0.5, "square", 0.001), 0)
-		"click":
-			buf = _tone_sweep(1300.0, 900.0, 0.035, 0.5, "sine", 0.001)
-		"coin":
-			buf = _tone(987.77, 0.08, 0.5, "square", 0.002, 4.0)
-			_mix(buf, _tone(1318.5, 0.3, 0.45, "square", 0.002, 7.0), int(0.07 * RATE))
-			_lowpass(buf, 0.35)
-		"star":
-			buf = _tone(1568.0, 0.45, 0.45, "sine", 0.002, 6.0)
-			_mix(buf, _tone(2349.3, 0.4, 0.25, "sine", 0.002, 7.0), int(0.04 * RATE))
-			_mix(buf, _tone(3136.0, 0.3, 0.15, "sine", 0.002, 8.0), int(0.08 * RATE))
-		"sparkle":
-			buf = PackedFloat32Array()
-			buf.resize(int(0.5 * RATE))
-			var arp := [2093.0, 2637.0, 3136.0, 4186.0]
-			for i in arp.size():
-				_mix(buf, _tone(arp[i], 0.18, 0.3, "sine", 0.001, 14.0), int(i * 0.05 * RATE))
-		"win":
-			buf = PackedFloat32Array()
-			buf.resize(int(1.6 * RATE))
-			var mel := [523.25, 659.25, 783.99, 1046.5, 1318.5]
-			for i in mel.size():
-				_mix(buf, _tone(mel[i], 0.3, 0.38, "triangle", 0.004, 5.0), int(i * 0.1 * RATE))
-			for f in [523.25, 659.25, 783.99, 1046.5]:
-				_mix(buf, _tone(f, 0.9, 0.2, "triangle", 0.01, 2.5), int(0.55 * RATE))
-			_mix(buf, _tone(2093.0, 0.6, 0.12, "sine", 0.002, 4.0), int(0.6 * RATE))
-		"lose":
-			buf = PackedFloat32Array()
-			buf.resize(int(1.3 * RATE))
-			var sad := [392.0, 349.23, 311.13, 261.63]
-			for i in sad.size():
-				var dur := 0.5 if i == sad.size() - 1 else 0.26
-				_mix(buf, _tone(sad[i], dur, 0.4, "triangle", 0.01, 3.0, 5.0), int(i * 0.24 * RATE))
-		"chest":
-			buf = _tone_sweep(160.0, 320.0, 0.25, 0.4, "square", 0.02)
-			_lowpass(buf, 0.2)
-			var sp := _stream("sparkle").data
-			_mix(buf, _from_bytes(sp), int(0.22 * RATE))
-		"unlock":
-			buf = PackedFloat32Array()
-			buf.resize(int(0.7 * RATE))
-			var up := [659.25, 880.0, 1318.5]
-			for i in up.size():
-				_mix(buf, _tone(up[i], 0.3, 0.4, "triangle", 0.003, 5.0), int(i * 0.09 * RATE))
-		"popup":
-			buf = _tone_sweep(400.0, 800.0, 0.12, 0.35, "sine", 0.004)
-		"music_loop":
-			return _make_music()
-		_:
-			buf = _tone(440.0, 0.1, 0.4, "sine", 0.002, 8.0)
-	return _to_wav(buf)
+## Синхронный доступ (тесты/профилировщик): готовый поток или синтез прямо сейчас.
+func _stream(key: String) -> AudioStreamWAV:
+	var w := _get_ready(key)
+	if w != null:
+		return w
+	var pcm := Synth.new(key.hash()).render(key)
+	_mutex.lock()
+	_ready_pcm[key] = pcm
+	_mutex.unlock()
+	return _get_ready(key)
 
 
-func _env(i: int, n: int, attack: float, decay_rate: float) -> float:
-	var t := float(i) / RATE
-	var a := clampf(t / maxf(attack, 0.0001), 0.0, 1.0)
-	var tail := clampf(float(n - i) / (0.01 * RATE), 0.0, 1.0)
-	return a * exp(-t * decay_rate) * tail
+## Профилировщик: синтез без кэшей (мс работы, которая теперь идёт в фоне).
+func _make_music() -> AudioStreamWAV:
+	return _wrap("music_loop", Synth.new(1).render("music_loop"))
 
 
-func _osc(kind: String, phase: float) -> float:
-	var p := fposmod(phase, 1.0)
-	match kind:
-		"square":
-			return 0.6 if p < 0.5 else -0.6
-		"triangle":
-			return 4.0 * absf(p - 0.5) - 1.0
-		"saw":
-			return 2.0 * p - 1.0
-	return sin(TAU * p)
-
-
-func _tone(freq: float, dur: float, amp: float, kind: String, attack: float, decay_rate: float, vibrato: float = 0.0) -> PackedFloat32Array:
-	var n := int(dur * RATE)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var phase := 0.0
-	for i in n:
-		var f := freq
-		if vibrato > 0.0:
-			f *= 1.0 + 0.012 * sin(TAU * vibrato * float(i) / RATE)
-		phase += f / RATE
-		out[i] = _osc(kind, phase) * amp * _env(i, n, attack, decay_rate)
-	return out
-
-
-func _tone_sweep(f0: float, f1: float, dur: float, amp: float, kind: String, attack: float) -> PackedFloat32Array:
-	var n := int(dur * RATE)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var phase := 0.0
-	for i in n:
-		var k := float(i) / n
-		phase += lerpf(f0, f1, k) / RATE
-		out[i] = _osc(kind, phase) * amp * _env(i, n, attack, 3.0 / dur)
-	return out
-
-
-func _noise(dur: float, amp: float, _unused: float) -> PackedFloat32Array:
-	var n := int(dur * RATE)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	for i in n:
-		out[i] = _rng.randf_range(-1.0, 1.0) * amp * _env(i, n, 0.001, 4.0 / dur)
-	return out
-
-
-## Шум через однополюсный ФНЧ (alpha 0..1, меньше — глуше).
-func _noise_lp(dur: float, amp: float, alpha: float) -> PackedFloat32Array:
-	var n := int(dur * RATE)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var y := 0.0
-	for i in n:
-		y += alpha * (_rng.randf_range(-1.0, 1.0) - y)
-		out[i] = y * amp * 2.5 * _env(i, n, 0.002, 4.0 / dur)
-	return out
-
-
-## «Вжух»: шум с движущимся полосовым фильтром и колоколообразной огибающей.
-func _noise_sweep(dur: float, amp: float, f0: float, f1: float) -> PackedFloat32Array:
-	var n := int(dur * RATE)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var low := 0.0
-	var band := 0.0
-	for i in n:
-		var k := float(i) / n
-		var fc := lerpf(f0, f1, k)
-		var f := 2.0 * sin(PI * fc / RATE)
-		var x := _rng.randf_range(-1.0, 1.0)
-		low += f * band
-		var high := x - low - 0.5 * band
-		band += f * high
-		out[i] = band * amp * sin(PI * k)
-	return out
-
-
-func _tremolo(buf: PackedFloat32Array, hz: float) -> void:
-	for i in buf.size():
-		buf[i] *= 0.6 + 0.4 * sin(TAU * hz * float(i) / RATE)
-
-
-func _lowpass(buf: PackedFloat32Array, alpha: float) -> void:
-	var y := 0.0
-	for i in buf.size():
-		y += alpha * (buf[i] - y)
-		buf[i] = y
-
-
-func _mix(dst: PackedFloat32Array, src: PackedFloat32Array, offset: int) -> void:
-	var need := offset + src.size()
-	if need > dst.size():
-		dst.resize(need)
-	for i in src.size():
-		dst[offset + i] += src[i]
-
-
-func _to_wav(buf: PackedFloat32Array, rate: int = RATE) -> AudioStreamWAV:
-	var bytes := PackedByteArray()
-	bytes.resize(buf.size() * 2)
-	for i in buf.size():
-		bytes.encode_s16(i * 2, int(clampf(buf[i], -1.0, 1.0) * 32000.0))
+func _wrap(key: String, pcm: PackedByteArray) -> AudioStreamWAV:
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = rate
 	w.stereo = false
-	w.data = bytes
+	w.mix_rate = MUSIC_RATE if key == "music_loop" else RATE
+	w.data = pcm
+	if key == "music_loop":
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = pcm.size() / 2
 	return w
 
 
-func _from_bytes(bytes: PackedByteArray) -> PackedFloat32Array:
-	var out := PackedFloat32Array()
-	out.resize(bytes.size() / 2)
-	for i in out.size():
-		out[i] = bytes.decode_s16(i * 2) / 32000.0
-	return out
+# ---------------------------------------------------------------------
+# Фоновый поток: диск-кэш → синтез → запись в кэш
+# ---------------------------------------------------------------------
 
-
-## Лёгкая «фермерская» фоновая мелодия: пентатоника щипками поверх мягкого пэда, зациклена.
-func _make_music() -> AudioStreamWAV:
-	var rate := 16000
-	var bpm := 96.0
-	var beat := 60.0 / bpm
-	var bars := 8
-	var total := int(bars * 4 * beat * rate)
-	var buf := PackedFloat32Array()
-	buf.resize(total)
-	var chords := [[261.63, 329.63, 392.0], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [196.0, 246.94, 293.66]]
-	var melody := [0, 2, 4, 2, 5, 4, 2, 0, 1, 2, 4, 5, 4, 2, 1, -1,
-		0, 2, 4, 7, 5, 4, 2, 4, 2, 1, 0, 1, 2, -1, 0, -1]
-	var scale := [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.5]
-	var r := rate
-	# Пэд
-	for bar in bars:
-		var ch: Array = chords[bar % chords.size()]
-		var start := int(bar * 4 * beat * r)
-		var ln := int(4 * beat * r)
-		for f in ch:
-			var ph := 0.0
-			for i in ln:
-				ph += float(f) * 0.5 / r
-				var e := minf(1.0, float(i) / (0.3 * r)) * minf(1.0, float(ln - i) / (0.3 * r))
-				var idx := start + i
-				if idx < total:
-					buf[idx] += sin(TAU * ph) * 0.05 * e + sin(TAU * ph * 2.0) * 0.015 * e
-	# Мелодия щипками (восьмые)
-	var step := beat
-	for k in melody.size():
-		var note: int = melody[k]
-		if note < 0:
+func _worker() -> void:
+	var dir_ok := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR)) == OK
+	for key in PRIORITY:
+		if _quit:
+			return
+		if key == "music_loop" and _headless:
 			continue
-		var f: float = scale[note]
-		var start := int(k * step * r)
-		var ln := int(0.5 * r)
+		_mutex.lock()
+		var have := _ready_pcm.has(key)
+		_mutex.unlock()
+		if have:
+			continue
+		var t := Time.get_ticks_usec()
+		var pcm := _load_cached(key)
+		if pcm.is_empty():
+			pcm = Synth.new(key.hash()).render(key)
+			stats["synth_ms"] = float(stats["synth_ms"]) + (Time.get_ticks_usec() - t) / 1000.0
+			stats["synthesized"] = int(stats["synthesized"]) + 1
+			if dir_ok and not _quit:
+				_save_cached(key, pcm)
+		else:
+			stats["disk_ms"] = float(stats["disk_ms"]) + (Time.get_ticks_usec() - t) / 1000.0
+			stats["from_disk"] = int(stats["from_disk"]) + 1
+		_mutex.lock()
+		if not _ready_pcm.has(key):
+			_ready_pcm[key] = pcm
+		_mutex.unlock()
+	stats["done_ms"] = float(Time.get_ticks_msec() - _start_ms)
+
+
+func _cache_path(key: String) -> String:
+	return "%s/%s.pcm" % [CACHE_DIR, key]
+
+
+func _load_cached(key: String) -> PackedByteArray:
+	var path := _cache_path(key)
+	if not FileAccess.file_exists(path):
+		return PackedByteArray()
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null or f.get_length() < 16:
+		return PackedByteArray()
+	var magic := f.get_32()
+	var ver := f.get_32()
+	var rate := f.get_32()
+	var n := f.get_32()
+	var want_rate := MUSIC_RATE if key == "music_loop" else RATE
+	if magic != CACHE_MAGIC or ver != SYNTH_VERSION or rate != want_rate or n <= 0 or f.get_length() != 16 + n:
+		return PackedByteArray()
+	var data := f.get_buffer(n)
+	return data if data.size() == n else PackedByteArray()
+
+
+func _save_cached(key: String, pcm: PackedByteArray) -> void:
+	var path := _cache_path(key)
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_32(CACHE_MAGIC)
+	f.store_32(SYNTH_VERSION)
+	f.store_32(MUSIC_RATE if key == "music_loop" else RATE)
+	f.store_32(pcm.size())
+	f.store_buffer(pcm)
+	f.close()
+	DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+
+
+# ---------------------------------------------------------------------
+# Синтез (потокобезопасный: своё состояние у каждого экземпляра, сцену не трогает)
+# ---------------------------------------------------------------------
+
+class Synth extends RefCounted:
+	const R := 22050
+	var rng := RandomNumberGenerator.new()
+
+	func _init(seed_value: int) -> void:
+		rng.seed = seed_value
+
+	## 16-битные PCM-данные звука key.
+	func render(key: String) -> PackedByteArray:
+		if key == "music_loop":
+			return to_pcm(music())
+		return to_pcm(synth(key))
+
+	func synth(key: String) -> PackedFloat32Array:
+		var buf := PackedFloat32Array()
+		match key:
+			"pop":
+				buf = tone_sweep(620.0, 340.0, 0.09, 0.9, "sine", 0.004)
+				mix(buf, noise(0.02, 0.25), 0)
+			"swap":
+				buf = noise_sweep(0.13, 0.35, 1500.0, 4000.0)
+			"bad":
+				buf = tone_sweep(220.0, 180.0, 0.09, 0.7, "triangle", 0.005)
+				mix(buf, tone_sweep(200.0, 150.0, 0.11, 0.7, "triangle", 0.005), int(0.11 * R))
+			"land":
+				buf = tone_sweep(180.0, 120.0, 0.05, 0.5, "sine", 0.002)
+			"whoosh":
+				buf = noise_sweep(0.28, 0.5, 600.0, 5000.0)
+			"rocket":
+				buf = noise_sweep(0.32, 0.45, 800.0, 6000.0)
+				mix(buf, tone_sweep(300.0, 1200.0, 0.3, 0.35, "square", 0.01), 0)
+			"boom":
+				buf = tone_sweep(110.0, 38.0, 0.45, 1.0, "sine", 0.003)
+				mix(buf, noise_lp(0.4, 0.8, 0.12), 0)
+			"big_boom":
+				buf = tone_sweep(90.0, 28.0, 0.8, 1.0, "sine", 0.004)
+				mix(buf, noise_lp(0.75, 0.9, 0.08), 0)
+				mix(buf, tone_sweep(160.0, 60.0, 0.4, 0.4, "triangle", 0.004), int(0.05 * R))
+			"rainbow":
+				var notes := [1046.5, 1318.5, 1568.0, 2093.0, 2637.0, 3136.0]
+				buf.resize(int(0.75 * R))
+				for i in notes.size():
+					mix(buf, tone(notes[i], 0.35, 0.35, "sine", 0.003, 6.0), int(i * 0.06 * R))
+			"propeller":
+				buf = tone(140.0, 0.35, 0.35, "square", 0.01, 3.0)
+				tremolo(buf, 28.0)
+				mix(buf, noise_sweep(0.35, 0.2, 2000.0, 3000.0), 0)
+			"hay":
+				buf = noise_lp(0.14, 0.7, 0.25)
+				mix(buf, tone_sweep(260.0, 200.0, 0.08, 0.3, "triangle", 0.002), 0)
+			"ice":
+				buf = tone(2400.0, 0.12, 0.35, "sine", 0.001, 18.0)
+				mix(buf, tone(3100.0, 0.1, 0.25, "sine", 0.001, 20.0), int(0.03 * R))
+				mix(buf, noise(0.06, 0.35), 0)
+			"grass":
+				buf = tone_sweep(500.0, 700.0, 0.1, 0.45, "triangle", 0.003)
+			"carrot":
+				buf = tone_sweep(400.0, 900.0, 0.12, 0.55, "triangle", 0.003)
+				mix(buf, tone(1200.0, 0.15, 0.4, "sine", 0.002, 10.0), int(0.1 * R))
+			"create":
+				buf = tone_sweep(500.0, 1500.0, 0.18, 0.5, "triangle", 0.004)
+				mix(buf, tone(1760.0, 0.2, 0.3, "sine", 0.002, 9.0), int(0.15 * R))
+			"praise":
+				buf.resize(int(0.5 * R))
+				for f in [523.25, 659.25, 783.99, 1046.5]:
+					mix(buf, tone(f, 0.45, 0.22, "triangle", 0.005, 5.0), 0)
+			"hammer":
+				buf = noise_lp(0.1, 0.8, 0.35)
+				mix(buf, tone_sweep(900.0, 500.0, 0.08, 0.5, "square", 0.001), 0)
+			"click":
+				buf = tone_sweep(1300.0, 900.0, 0.035, 0.5, "sine", 0.001)
+			"coin":
+				buf = tone(987.77, 0.08, 0.5, "square", 0.002, 4.0)
+				mix(buf, tone(1318.5, 0.3, 0.45, "square", 0.002, 7.0), int(0.07 * R))
+				lowpass(buf, 0.35)
+			"star":
+				buf = tone(1568.0, 0.45, 0.45, "sine", 0.002, 6.0)
+				mix(buf, tone(2349.3, 0.4, 0.25, "sine", 0.002, 7.0), int(0.04 * R))
+				mix(buf, tone(3136.0, 0.3, 0.15, "sine", 0.002, 8.0), int(0.08 * R))
+			"sparkle":
+				buf.resize(int(0.5 * R))
+				var arp := [2093.0, 2637.0, 3136.0, 4186.0]
+				for i in arp.size():
+					mix(buf, tone(arp[i], 0.18, 0.3, "sine", 0.001, 14.0), int(i * 0.05 * R))
+			"win":
+				buf.resize(int(1.6 * R))
+				var mel := [523.25, 659.25, 783.99, 1046.5, 1318.5]
+				for i in mel.size():
+					mix(buf, tone(mel[i], 0.3, 0.38, "triangle", 0.004, 5.0), int(i * 0.1 * R))
+				for f in [523.25, 659.25, 783.99, 1046.5]:
+					mix(buf, tone(f, 0.9, 0.2, "triangle", 0.01, 2.5), int(0.55 * R))
+				mix(buf, tone(2093.0, 0.6, 0.12, "sine", 0.002, 4.0), int(0.6 * R))
+			"lose":
+				buf.resize(int(1.3 * R))
+				var sad := [392.0, 349.23, 311.13, 261.63]
+				for i in sad.size():
+					var dur := 0.5 if i == sad.size() - 1 else 0.26
+					mix(buf, tone(sad[i], dur, 0.4, "triangle", 0.01, 3.0, 5.0), int(i * 0.24 * R))
+			"chest":
+				buf = tone_sweep(160.0, 320.0, 0.25, 0.4, "square", 0.02)
+				lowpass(buf, 0.2)
+				# прежняя версия подмешивала уже квантованный в 16 бит «sparkle» — повторяем
+				var sp := quantize(synth("sparkle"))
+				mix(buf, sp, int(0.22 * R))
+			"unlock":
+				buf.resize(int(0.7 * R))
+				var up := [659.25, 880.0, 1318.5]
+				for i in up.size():
+					mix(buf, tone(up[i], 0.3, 0.4, "triangle", 0.003, 5.0), int(i * 0.09 * R))
+			"popup":
+				buf = tone_sweep(400.0, 800.0, 0.12, 0.35, "sine", 0.004)
+			_:
+				buf = tone(440.0, 0.1, 0.4, "sine", 0.002, 8.0)
+		return buf
+
+	# --- генераторы (огибающая как раньше: атака × exp(-t·decay) × хвост 10 мс) ---
+
+	## Огибающая для n сэмплов, умноженная на amp (одна на звук, без вызовов на сэмпл).
+	static func envelope(n: int, attack: float, decay_rate: float, amp: float) -> PackedFloat32Array:
+		var e := PackedFloat32Array()
+		e.resize(n)
+		var att_n := maxf(attack, 0.0001) * R
+		var tail_n := 0.01 * R
+		var dec := exp(-decay_rate / R)
+		var d := amp
+		for i in n:
+			var a := minf(float(i) / att_n, 1.0)
+			var tail := minf(float(n - i) / tail_n, 1.0)
+			e[i] = a * d * tail
+			d *= dec
+		return e
+
+	## Осциллятор по накопленной фазе (в оборотах) — заполняет out[i] *= osc(phase[i]).
+	static func apply_osc(out: PackedFloat32Array, phase: PackedFloat32Array, kind: String) -> void:
+		var n := out.size()
+		match kind:
+			"square":
+				for i in n:
+					out[i] *= 0.6 if fposmod(phase[i], 1.0) < 0.5 else -0.6
+			"triangle":
+				for i in n:
+					out[i] *= 4.0 * absf(fposmod(phase[i], 1.0) - 0.5) - 1.0
+			"saw":
+				for i in n:
+					out[i] *= 2.0 * fposmod(phase[i], 1.0) - 1.0
+			_:
+				for i in n:
+					out[i] *= sin(TAU * phase[i])
+
+	func tone(freq: float, dur: float, amp: float, kind: String, attack: float, decay_rate: float, vibrato: float = 0.0) -> PackedFloat32Array:
+		var n := int(dur * R)
+		var out := envelope(n, attack, decay_rate, amp)
+		var phase := PackedFloat32Array()
+		phase.resize(n)
 		var ph := 0.0
-		for i in ln:
-			var idx := start + i
-			if idx >= total:
-				break
-			ph += f / r
-			var t := float(i) / r
-			buf[idx] += (sin(TAU * ph) + 0.3 * sin(TAU * ph * 2.0)) * 0.09 * exp(-t * 6.0) * minf(1.0, t / 0.004)
-	var w := _to_wav(buf, rate)
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_begin = 0
-	w.loop_end = total
-	return w
+		var step := freq / R
+		if vibrato > 0.0:
+			var w := TAU * vibrato / R
+			for i in n:
+				ph += step * (1.0 + 0.012 * sin(w * i))
+				phase[i] = ph
+		else:
+			for i in n:
+				ph += step
+				phase[i] = ph
+		apply_osc(out, phase, kind)
+		return out
+
+	func tone_sweep(f0: float, f1: float, dur: float, amp: float, kind: String, attack: float) -> PackedFloat32Array:
+		var n := int(dur * R)
+		var out := envelope(n, attack, 3.0 / dur, amp)
+		var phase := PackedFloat32Array()
+		phase.resize(n)
+		var ph := 0.0
+		var k_step := 1.0 / n
+		var df := (f1 - f0) / R
+		var f_r := f0 / R
+		for i in n:
+			ph += f_r + df * (i * k_step)
+			phase[i] = ph
+		apply_osc(out, phase, kind)
+		return out
+
+	func noise(dur: float, amp: float) -> PackedFloat32Array:
+		var n := int(dur * R)
+		var out := envelope(n, 0.001, 4.0 / dur, amp)
+		for i in n:
+			out[i] *= rng.randf_range(-1.0, 1.0)
+		return out
+
+	## Шум через однополюсный ФНЧ (alpha 0..1, меньше — глуше).
+	func noise_lp(dur: float, amp: float, alpha: float) -> PackedFloat32Array:
+		var n := int(dur * R)
+		var out := envelope(n, 0.002, 4.0 / dur, amp * 2.5)
+		var y := 0.0
+		for i in n:
+			y += alpha * (rng.randf_range(-1.0, 1.0) - y)
+			out[i] *= y
+		return out
+
+	## «Вжух»: шум с движущимся полосовым фильтром и колоколообразной огибающей.
+	func noise_sweep(dur: float, amp: float, f0: float, f1: float) -> PackedFloat32Array:
+		var n := int(dur * R)
+		var out := PackedFloat32Array()
+		out.resize(n)
+		var low := 0.0
+		var band := 0.0
+		var inv_n := 1.0 / n
+		for i in n:
+			var k := i * inv_n
+			var f := 2.0 * sin(PI * (f0 + (f1 - f0) * k) / R)
+			low += f * band
+			var high := rng.randf_range(-1.0, 1.0) - low - 0.5 * band
+			band += f * high
+			out[i] = band * amp * sin(PI * k)
+		return out
+
+	static func tremolo(buf: PackedFloat32Array, hz: float) -> void:
+		var w := TAU * hz / R
+		for i in buf.size():
+			buf[i] *= 0.6 + 0.4 * sin(w * i)
+
+	static func lowpass(buf: PackedFloat32Array, alpha: float) -> void:
+		var y := 0.0
+		for i in buf.size():
+			y += alpha * (buf[i] - y)
+			buf[i] = y
+
+	static func mix(dst: PackedFloat32Array, src: PackedFloat32Array, offset: int) -> void:
+		var need := offset + src.size()
+		if need > dst.size():
+			dst.resize(need)
+		for i in src.size():
+			dst[offset + i] += src[i]
+
+	static func quantize(buf: PackedFloat32Array) -> PackedFloat32Array:
+		var out := PackedFloat32Array()
+		out.resize(buf.size())
+		for i in buf.size():
+			out[i] = int(clampf(buf[i], -1.0, 1.0) * 32000.0) / 32000.0
+		return out
+
+	## Float → 16-бит PCM (little-endian): по два сэмпла на int32.
+	static func to_pcm(buf: PackedFloat32Array) -> PackedByteArray:
+		var n := buf.size()
+		var pairs := PackedInt32Array()
+		pairs.resize((n + 1) / 2)
+		var j := 0
+		var i := 0
+		while i + 1 < n:
+			var a := int(clampf(buf[i], -1.0, 1.0) * 32000.0)
+			var b := int(clampf(buf[i + 1], -1.0, 1.0) * 32000.0)
+			pairs[j] = (a & 0xFFFF) | (b << 16)
+			j += 1
+			i += 2
+		if i < n:
+			pairs[j] = int(clampf(buf[i], -1.0, 1.0) * 32000.0) & 0xFFFF
+		var bytes := pairs.to_byte_array()
+		bytes.resize(n * 2)
+		return bytes
+
+	## Лёгкая «фермерская» фоновая мелодия: пентатоника щипками поверх мягкого пэда, зациклена.
+	func music() -> PackedFloat32Array:
+		var r := 16000
+		var bpm := 96.0
+		var beat := 60.0 / bpm
+		var bars := 8
+		var total := int(bars * 4 * beat * r)
+		var buf := PackedFloat32Array()
+		buf.resize(total)
+		var chords := [[261.63, 329.63, 392.0], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [196.0, 246.94, 293.66]]
+		var melody := [0, 2, 4, 2, 5, 4, 2, 0, 1, 2, 4, 5, 4, 2, 1, -1,
+			0, 2, 4, 7, 5, 4, 2, 4, 2, 1, 0, 1, 2, -1, 0, -1]
+		var scale := [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.5]
+		# Пэд
+		var fade := 0.3 * r
+		for bar in bars:
+			var ch: Array = chords[bar % chords.size()]
+			var start := int(bar * 4 * beat * r)
+			var ln := int(4 * beat * r)
+			var cnt := mini(ln, total - start)
+			for f in ch:
+				var w := TAU * float(f) * 0.5 / r
+				for i in cnt:
+					var e := minf(1.0, i / fade) * minf(1.0, (ln - i) / fade)
+					var ph := w * (i + 1)
+					buf[start + i] += (sin(ph) * 0.05 + sin(ph * 2.0) * 0.015) * e
+		# Мелодия щипками (восьмые)
+		var step := beat
+		var dec := exp(-6.0 / r)
+		var att := 0.004 * r
+		for k in melody.size():
+			var note: int = melody[k]
+			if note < 0:
+				continue
+			var f: float = scale[note]
+			var start := int(k * step * r)
+			var ln := mini(int(0.5 * r), total - start)
+			var w := TAU * f / r
+			var d := 0.09
+			for i in ln:
+				var ph := w * (i + 1)
+				buf[start + i] += (sin(ph) + 0.3 * sin(ph * 2.0)) * d * minf(1.0, i / att)
+				d *= dec
+		return buf

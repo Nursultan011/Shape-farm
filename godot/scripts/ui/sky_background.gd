@@ -92,6 +92,10 @@ func _ready() -> void:
 	resized.connect(_on_resized)
 	_on_resized()
 	_rng.seed = 99
+	# С шейдером sky.gdshader пузыри/искры рисует GPU — CPU-пузыри и покадровый redraw не нужны.
+	set_process(bubbles_enabled)
+	if not bubbles_enabled:
+		return
 	for i in 14:
 		_bubbles.append(_new_bubble(true))
 

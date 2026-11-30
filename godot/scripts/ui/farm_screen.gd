@@ -99,18 +99,18 @@ func refresh() -> void:
 			b.set_text_value("Зона %d" % (i + 1))
 			b.set_color("grey")
 			b.icon_node.icon_id = "lock"
-			view.modulate = Color(0.75, 0.72, 0.85, 0.75)
+			view.tint = Color(0.75, 0.72, 0.85, 0.75)
 		elif st >= Game.BUILDING_STAGES:
 			b.set_text_value("Готово!")
 			b.set_color("green")
 			b.icon_node.icon_id = "check"
-			view.modulate = Color.WHITE
+			view.tint = Color.WHITE
 		else:
 			var cost := Game.building_next_cost(i)
 			b.set_text_value(("Построить" if st == 0 else "Улучшить") + "  %d" % cost)
 			b.set_color("gold" if Game.stars_available() >= cost else "grey")
 			b.icon_node.icon_id = "star"
-			view.modulate = Color.WHITE
+			view.tint = Color.WHITE
 		b.set_badge("")
 
 

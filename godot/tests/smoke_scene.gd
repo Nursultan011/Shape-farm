@@ -134,6 +134,13 @@ func _run() -> void:
 
 	# --- синтезатор ---
 	print("[sfx]")
+	var t_play := Time.get_ticks_usec()
+	for sname in ["win", "big_boom", "chest", "lose"]:
+		Sfx.play(sname)
+	check(Time.get_ticks_usec() - t_play < 20000, "play() не блокирует главный поток (синтез в фоне)")
+	var bg_ok := await _wait_until(func() -> bool: return Sfx.all_ready(), 30.0)
+	check(bg_ok and Sfx.is_ready("pop") and Sfx.is_ready("win"), "фоновый синтез/загрузка звуков завершены")
+	check(FileAccess.file_exists("user://sfx_cache/pop.pcm"), "PCM-кэш звуков записан в user://")
 	var synth_ok := true
 	for sname in Sfx._KNOWN:
 		var st: AudioStreamWAV = Sfx._stream(sname)
@@ -174,7 +181,9 @@ func _run() -> void:
 		return
 	board.set("seed_value", 7)
 	check(Bridge.sent_log.any(func(m: Dictionary) -> bool: return m["type"] == "level_start" and int(m["level"]) == 1), "Bridge: level_start")
-	await _frames(70)
+	# туториал появляется по времени (0.9 с + 0.3 с покоя), а не по числу кадров: в headless
+	# кадры бывают очень быстрыми — ждём по времени, с запасом
+	await _wait_until(func() -> bool: return main.level_screen.tutorial != null and is_instance_valid(main.level_screen.tutorial), 8.0)
 	var tut: Variant = main.level_screen.tutorial
 	check(tut != null and is_instance_valid(tut), "туториал swap показан на уровне 1")
 	await _shot("03_level_tutorial", 5)
@@ -267,6 +276,19 @@ func _run() -> void:
 	await _frames(10)
 	check(main.current == "map", "карта")
 	check(main.map_screen.content.level_at(main.map_screen.content.level_pos(2)) == 2, "попадание по кружку уровня")
+	var ms: MapScreen = main.map_screen
+	var covered := true
+	for y in range(int(ms.scroll_y), int(ms.scroll_y + ms.size.y), 64):
+		var ci := int(y / MapContent.CHUNK_H)
+		var ch: Control = ms.content.get_node_or_null("Chunk%d" % ci)
+		if ch == null or not ch.visible:
+			covered = false
+	check(covered, "видимая область карты покрыта кусками")
+	var far := 0
+	for c in ms.content.get_children():
+		if c is MapContent.Chunk and c.visible and absf((c as Control).position.y - ms.scroll_y) > ms.size.y * 3.0:
+			far += 1
+	check(far == 0, "дальние куски карты скрыты (не рисуются)")
 	main.map_screen.level_pressed.emit(5)
 	await _frames(3)
 	check(not (main.top_popup() is LevelStartPopup), "закрытый уровень не открывается")

@@ -19,6 +19,7 @@ var _press_pos := Vector2.ZERO
 var _last_pos := Vector2.ZERO
 var _moved := 0.0
 var _scroll_tween: Tween
+var _last_move_us := 0
 
 var coins_pill: PanelContainer
 var stars_pill: PanelContainer
@@ -210,7 +211,10 @@ func _clamp_scroll() -> void:
 
 
 func _apply_scroll() -> void:
-	content.position = Vector2(0, -scroll_y)
+	# Привязка к физическим пикселям: запечённые куски карты не «плывут» и не мылятся.
+	var px := maxf(1.0, get_viewport().get_final_transform().get_scale().y)
+	content.position = Vector2(0, -roundf(scroll_y * px) / px)
+	content.set_view(scroll_y, size.y)
 	var mid_zone := content.zone_at_y(scroll_y + size.y * 0.5)
 	if mid_zone != _current_zone:
 		_current_zone = mid_zone
@@ -271,7 +275,11 @@ func _gui_input(ev: InputEvent) -> void:
 		scroll_y -= dy
 		_clamp_scroll()
 		_apply_scroll()
-		_vel = -dy / maxf(get_process_delta_time(), 0.008)
+		# скорость по реальному времени между событиями, сглаженная (без рывков инерции)
+		var now := Time.get_ticks_usec()
+		var dt := clampf((now - _last_move_us) / 1000000.0, 0.004, 0.1)
+		_last_move_us = now
+		_vel = lerpf(_vel, -dy / dt, 0.4)
 		accept_event()
 		return
 	if pressed and not _dragging:
@@ -280,11 +288,15 @@ func _gui_input(ev: InputEvent) -> void:
 		_last_pos = pos
 		_moved = 0.0
 		_vel = 0.0
+		_last_move_us = Time.get_ticks_usec()
 		if _scroll_tween != null:
 			_scroll_tween.kill()
 		accept_event()
 	elif released and _dragging:
 		_dragging = false
+		# палец остановился перед отпусканием — без инерции
+		if Time.get_ticks_usec() - _last_move_us > 120000:
+			_vel = 0.0
 		if _moved < 16.0:
 			_vel = 0.0
 			_tap(pos)
@@ -295,7 +307,7 @@ func _process(delta: float) -> void:
 	if _dragging or absf(_vel) < 5.0:
 		return
 	scroll_y += _vel * delta
-	_vel = lerpf(_vel, 0.0, minf(1.0, delta * 4.0))
+	_vel *= exp(-delta * 4.0)   # не зависит от частоты кадров
 	var before := scroll_y
 	_clamp_scroll()
 	if before != scroll_y:

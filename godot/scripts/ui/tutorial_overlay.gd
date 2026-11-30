@@ -29,6 +29,17 @@ var _card: PanelContainer
 var _t := 0.0
 var _hint: Array = []
 var _closing := false
+var _frame: Control        ## пульсирующая рамка «окна» — рисуется один раз, пульс через scale
+
+
+class _Frame extends Control:
+	func _draw() -> void:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color.TRANSPARENT
+		sb.set_border_width_all(6)
+		sb.border_color = Color("#ffd23f")
+		sb.set_corner_radius_all(18)
+		sb.draw(get_canvas_item(), Rect2(Vector2.ZERO, size))
 
 
 func _ready() -> void:
@@ -39,6 +50,10 @@ func _ready() -> void:
 		get_tree().create_timer(0.3, false).timeout.connect(func() -> void:
 			if is_instance_valid(self) and not _closing:
 				mouse_filter = Control.MOUSE_FILTER_STOP)
+	_frame = _Frame.new()
+	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_frame.visible = false
+	add_child(_frame)
 	_hand = UiKit.icon("hand", 96)
 	_hand.size = Vector2(96, 96)
 	add_child(_hand)
@@ -110,6 +125,12 @@ func relayout() -> void:
 		y = clampf(y, 200.0, size.y - _card.size.y - 20.0)
 	_card.position = Vector2((size.x - _card.size.x) * 0.5, y)
 	_card.pivot_offset = _card.size * 0.5
+	_frame.visible = _has_hole
+	if _has_hole:
+		var fr := _hole.grow(4.0)
+		_frame.position = fr.position
+		_frame.size = fr.size
+		_frame.pivot_offset = fr.size * 0.5
 	queue_redraw()
 
 
@@ -129,9 +150,12 @@ func _process(delta: float) -> void:
 			p = _hole.get_center() + Vector2(30, _hole.size.y * 0.3) + Vector2(0, -absf(sin(_t * 4.0)) * 12)
 		_hand.visible = true
 		_hand.position = p - Vector2(48, -10)
+		# пульс рамки: как прежний grow(4 + sin*2), но через scale (без перерисовки)
+		var pulse := 4.0 + sin(_t * 5.0) * 2.0
+		var fs := _hole.size + Vector2(8, 8)
+		_frame.scale = (_hole.size + Vector2(pulse, pulse) * 2.0) / Vector2(maxf(fs.x, 1.0), maxf(fs.y, 1.0))
 	else:
 		_hand.visible = false
-	queue_redraw()
 
 
 func _draw() -> void:
@@ -144,13 +168,6 @@ func _draw() -> void:
 	draw_rect(Rect2(0, h.end.y, size.x, size.y - h.end.y), dim)
 	draw_rect(Rect2(0, h.position.y, h.position.x, h.size.y), dim)
 	draw_rect(Rect2(h.end.x, h.position.y, size.x - h.end.x, h.size.y), dim)
-	var pulse := 4.0 + sin(_t * 5.0) * 2.0
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color.TRANSPARENT
-	sb.set_border_width_all(int(pulse + 2.0))
-	sb.border_color = Color("#ffd23f")
-	sb.set_corner_radius_all(18)
-	sb.draw(get_canvas_item(), h.grow(pulse))
 
 
 func _draw_illustration(ci: Control) -> void:

@@ -373,28 +373,43 @@ static func _rocket_shapes() -> Dictionary:
 
 static func draw_rocket(ci: CanvasItem, color_idx: int, center: Vector2, size: float, vertical: bool, t: float = 0.0) -> void:
 	var idx := posmod(color_idx, 6)
+	_special_glow(ci, center, size, Palette.piece(idx), t)
+	var push := sin(t * 7.0) * 3.0
+	rocket_tip(ci, color_idx, center, size, vertical, 1.0, push)
+	rocket_tip(ci, color_idx, center, size, vertical, -1.0, push)
+	rocket_body(ci, color_idx, center, size, vertical)
+
+
+## Наконечник ракеты (sgn 1 = «правый»/нижний, -1 = левый/верхний), push — смещение в дизайн-единицах.
+static func rocket_tip(ci: CanvasItem, color_idx: int, center: Vector2, size: float, vertical: bool, sgn: float, push: float = 0.0) -> void:
+	var idx := posmod(color_idx, 6)
+	var dark: Color = Palette.piece_dark(idx)
+	var rot := PI * 0.5 if vertical else 0.0
+	var xf := _xf(center, size, rot)
+	var sh: Dictionary = _rocket_shapes()
+	var o_col := outline_color(dark)
+	var side := "r" if sgn > 0.0 else "l"
+	var txf := xf * Transform2D(0.0, Vector2(sgn * push, 0))
+	var tip: PackedVector2Array = sh["tip_" + side]
+	var tip_o: PackedVector2Array = sh["tip_%s_o" % side]
+	var shadow_xf := Transform2D(0.0, Vector2(0, 7.0 * xf.get_scale().x)) * txf
+	_fill(ci, shadow_xf * tip_o, Color(0.12, 0.02, 0.2, 0.28))
+	_fill(ci, txf * tip_o, o_col)
+	_aa_edge(ci, txf * tip_o, o_col, 1.5)
+	var tpx := txf * tip
+	var yr := _y_range(tpx)
+	fill_gradient(ci, tpx, Color.WHITE, Color("#fff6cf"), Color("#ffc24a"), yr.x, yr.y)
+
+
+## Корпус ракеты (тело, полоски, блик) — без наконечников и ореола.
+static func rocket_body(ci: CanvasItem, color_idx: int, center: Vector2, size: float, vertical: bool) -> void:
+	var idx := posmod(color_idx, 6)
 	var main: Color = Palette.piece(idx)
 	var light: Color = Palette.piece_light(idx)
 	var dark: Color = Palette.piece_dark(idx)
 	var rot := PI * 0.5 if vertical else 0.0
 	var xf := _xf(center, size, rot)
 	var sh: Dictionary = _rocket_shapes()
-	_special_glow(ci, center, size, main, t)
-	var o_col := outline_color(dark)
-	var push := sin(t * 7.0) * 3.0
-	# наконечники-стрелки (под телом)
-	for side in ["r", "l"]:
-		var sgn := 1.0 if side == "r" else -1.0
-		var txf := xf * Transform2D(0.0, Vector2(sgn * push, 0))
-		var tip: PackedVector2Array = sh["tip_" + side]
-		var tip_o: PackedVector2Array = sh["tip_%s_o" % side]
-		var shadow_xf := Transform2D(0.0, Vector2(0, 7.0 * xf.get_scale().x)) * txf
-		_fill(ci, shadow_xf * tip_o, Color(0.12, 0.02, 0.2, 0.28))
-		_fill(ci, txf * tip_o, o_col)
-		_aa_edge(ci, txf * tip_o, o_col, 1.5)
-		var tpx := txf * tip
-		var yr := _y_range(tpx)
-		fill_gradient(ci, tpx, Color.WHITE, Color("#fff6cf"), Color("#ffc24a"), yr.x, yr.y)
 	# тело в цвете фигурки, градиент всегда сверху вниз на экране
 	if vertical:
 		# для вертикали строим тело уже повернутым, чтобы блик остался сверху
@@ -410,27 +425,61 @@ static func draw_rocket(ci: CanvasItem, color_idx: int, center: Vector2, size: f
 	sparkle(ci, center + (Vector2(-0.16, -0.30) if not vertical else Vector2(-0.18, -0.30)) * size, size * 0.07)
 
 
+## Пиксельный сдвиг наконечника ракеты на push дизайн-единиц вдоль оси.
+static func rocket_push_px(size: float, vertical: bool, push: float) -> Vector2:
+	var s := size * 0.5 * UNIT_FILL / 100.0
+	return (Vector2(0, push) if vertical else Vector2(push, 0)) * s
+
+
 static func _special_glow(ci: CanvasItem, center: Vector2, size: float, col: Color, t: float) -> void:
-	var pulse := 0.5 + 0.5 * sin(t * 4.0)
+	special_glow_pulse(ci, center, size, col, 0.5 + 0.5 * sin(t * 4.0))
+
+
+static func special_glow_pulse(ci: CanvasItem, center: Vector2, size: float, col: Color, pulse: float) -> void:
 	var r := size * (0.50 + 0.03 * pulse)
 	for i in 4:
 		var k := float(i) / 4.0
 		ci.draw_circle(center, r * (1.0 - k * 0.22), Color(col.lightened(0.5), 0.07 + 0.03 * pulse))
 
 
+## Цвет ореола спец-фигурки.
+static func glow_color(color_idx: int, special: int) -> Color:
+	if special == SP_BOMB:
+		return Color("#ffb347")
+	return Palette.piece(posmod(color_idx, 6))
+
+
 static func draw_bomb(ci: CanvasItem, color_idx: int, center: Vector2, size: float, t: float = 0.0) -> void:
+	_special_glow(ci, center, size, Color("#ffb347"), t)
+	bomb_body(ci, color_idx, center, size)
+	var flick := 0.75 + 0.25 * sin(t * 23.0) + 0.1 * sin(t * 37.0)
+	bomb_spark(ci, center + bomb_spark_offset(size), size, flick)
+
+
+static func _bomb_fuse(xf: Transform2D) -> PackedVector2Array:
+	var fuse := PackedVector2Array()
+	for i in 10:
+		var k := float(i) / 9.0
+		fuse.append(xf * Vector2(lerpf(52.0, 86.0, k) + sin(k * PI) * 10.0, lerpf(-62.0, -92.0, k) - sin(k * PI * 1.2) * 14.0))
+	return fuse
+
+
+## Смещение искры (конец фитиля) от центра фигурки, px.
+static func bomb_spark_offset(size: float) -> Vector2:
+	var f := _bomb_fuse(_xf(Vector2.ZERO, size))
+	return f[f.size() - 1]
+
+
+## Корпус бомбы: фитиль, шар, колпачок, лента, блик (без ореола и искры).
+static func bomb_body(ci: CanvasItem, color_idx: int, center: Vector2, size: float) -> void:
 	var xf := _xf(center, size)
 	var s := xf.get_scale().x
-	_special_glow(ci, center, size, Color("#ffb347"), t)
 	var ball: PackedVector2Array = _cached("bomb_ball", func() -> PackedVector2Array: return _circle(Vector2(0, 14), Vector2(80, 80), 56))
 	var cap: PackedVector2Array = _cached("bomb_cap", func() -> PackedVector2Array:
 		return Transform2D(0.75, Vector2(44, -52)) * _rounded_rect(Rect2(-24, -16, 48, 30), 8.0, 4))
 	var o_col := Color("#1a0f33")
 	# фитиль
-	var fuse := PackedVector2Array()
-	for i in 10:
-		var k := float(i) / 9.0
-		fuse.append(xf * Vector2(lerpf(52.0, 86.0, k) + sin(k * PI) * 10.0, lerpf(-62.0, -92.0, k) - sin(k * PI * 1.2) * 14.0))
+	var fuse := _bomb_fuse(xf)
 	ci.draw_polyline(fuse, o_col, 14.0 * s, true)
 	ci.draw_polyline(fuse, Color("#e8c48a"), 7.0 * s, true)
 	# корпус
@@ -446,28 +495,37 @@ static func draw_bomb(ci: CanvasItem, color_idx: int, center: Vector2, size: flo
 		return _intersect(offset(ball, -9.0), _rect_poly(Rect2(-100, 30, 200, 22))))
 	for b: PackedVector2Array in band:
 		_fill(ci, xf * b, Color(Palette.piece(cidx), 0.9))
-	# искра на конце фитиля
-	var spark_pos := fuse[fuse.size() - 1]
-	var flick := 0.75 + 0.25 * sin(t * 23.0) + 0.1 * sin(t * 37.0)
+	sparkle(ci, center + Vector2(-0.2, -0.16) * size, size * 0.07)
+
+
+## Искра на конце фитиля (pos — центр искры), flick — мерцание (~0.55..1.1).
+static func bomb_spark(ci: CanvasItem, spark_pos: Vector2, size: float, flick: float) -> void:
 	ci.draw_circle(spark_pos, size * 0.12 * flick, Color(1.0, 0.6, 0.1, 0.35))
 	sparkle(ci, spark_pos, size * 0.16 * flick, Color("#ffd23f"))
 	sparkle(ci, spark_pos, size * 0.09 * flick, Color.WHITE)
-	sparkle(ci, center + Vector2(-0.2, -0.16) * size, size * 0.07)
 
 
 static func draw_propeller(ci: CanvasItem, color_idx: int, center: Vector2, size: float, t: float = 0.0) -> void:
 	var idx := posmod(color_idx, 6)
+	_special_glow(ci, center, size, Palette.piece(idx), t)
+	propeller_body(ci, color_idx, center, size)
+	propeller_blades(ci, center, size, t * 9.0)
+
+
+## База пропеллера: круглая «кабина» + эмблема (без ореола и лопастей).
+static func propeller_body(ci: CanvasItem, color_idx: int, center: Vector2, size: float) -> void:
+	var idx := posmod(color_idx, 6)
 	var main: Color = Palette.piece(idx)
-	_special_glow(ci, center, size, main, t)
-	# база — круглая «кабина» в цвете фигурки
 	var xf := _xf(center + Vector2(0, size * 0.08), size * 0.8)
 	var body: PackedVector2Array = _cached("prop_body", func() -> PackedVector2Array: return _circle(Vector2.ZERO, Vector2(84, 76), 48))
 	glossy_body(ci, body, xf, main, Palette.piece_light(idx), Palette.piece_dark(idx), "prop_body")
 	# маленькая иконка формы фигурки на корпусе
 	draw_mini_shape(ci, idx, center + Vector2(0, size * 0.12), size * 0.30)
-	# лопасти
+
+
+## Лопасти (период по углу — PI) и втулка. center — центр фигурки.
+static func propeller_blades(ci: CanvasItem, center: Vector2, size: float, ang: float) -> void:
 	var hub := center + Vector2(0, -size * 0.12)
-	var ang := t * 9.0
 	var blade: PackedVector2Array = _cached("blade", func() -> PackedVector2Array:
 		var pts := PackedVector2Array()
 		for i in 24:
@@ -498,16 +556,44 @@ static func draw_mini_shape(ci: CanvasItem, idx: int, center: Vector2, size: flo
 	_aa_edge(ci, xf * pts, col, 1.0)
 
 
+const RAINBOW_R := 86.0
+
+
 static func draw_rainbow(ci: CanvasItem, center: Vector2, size: float, t: float = 0.0) -> void:
-	var xf := _xf(center, size)
-	var s := xf.get_scale().x
-	# радужный ореол
+	rainbow_halo(ci, center, size, t)
+	rainbow_base(ci, center, size)
+	rainbow_wheel(ci, center, size, fposmod(t * 0.25, 1.0))
+	for i in 7:
+		var c := rainbow_confetto_xf(center, size, i, t)
+		rainbow_confetto(ci, i, c.origin, c.x.normalized(), _xf(center, size).get_scale().x)
+	rainbow_top(ci, center, size)
 	for i in 3:
-		ci.draw_circle(center, size * (0.52 - i * 0.03), Color.from_hsv(fposmod(t * 0.2 + i * 0.15, 1.0), 0.5, 1.0, 0.12))
-	var r := 86.0
+		var sp := rainbow_sparkle(center, size, i, t)
+		sparkle(ci, Vector2(sp.x, sp.y), sp.z)
+
+
+## Радужный ореол (3 круга с переливом).
+static func rainbow_halo(ci: CanvasItem, center: Vector2, size: float, t: float) -> void:
+	for i in 3:
+		ci.draw_circle(center, size * (0.52 - i * 0.03), rainbow_halo_color(i, t))
+
+
+static func rainbow_halo_color(i: int, t: float) -> Color:
+	return Color.from_hsv(fposmod(t * 0.2 + i * 0.15, 1.0), 0.5, 1.0, 0.12)
+
+
+## Тень и тёмная обводка шара.
+static func rainbow_base(ci: CanvasItem, center: Vector2, size: float) -> void:
+	var s := _xf(center, size).get_scale().x
+	var r := RAINBOW_R
 	ci.draw_circle(center + Vector2(0, 8.0 * s), (r + 13.0) * s, Color(0.12, 0.02, 0.2, 0.28))
 	ci.draw_circle(center, (r + OUTLINE_W) * s, Color("#2b1450"))
-	# цветовое колесо: центр белый, по краю — оттенки, вращается
+
+
+## Цветовое колесо: центр белый, по краю — оттенки; phase 0..1 — сдвиг оттенков.
+static func rainbow_wheel(ci: CanvasItem, center: Vector2, size: float, phase: float) -> void:
+	var s := _xf(center, size).get_scale().x
+	var r := RAINBOW_R
 	var n := 48
 	var pts := PackedVector2Array()
 	var cols := PackedColorArray()
@@ -516,37 +602,80 @@ static func draw_rainbow(ci: CanvasItem, center: Vector2, size: float, t: float 
 	for i in n + 1:
 		var a := TAU * float(i) / float(n)
 		pts.append(center + Vector2(cos(a), sin(a)) * r * s)
-		var hue := fposmod(float(i) / float(n) + t * 0.25, 1.0)
+		var hue := fposmod(float(i) / float(n) + phase, 1.0)
 		cols.append(Color.from_hsv(hue, 0.78, 1.0))
 	for i in n:
 		ci.draw_polygon(PackedVector2Array([pts[0], pts[i + 1], pts[i + 2]]), PackedColorArray([cols[0], cols[i + 1], cols[i + 2]]))
-	# конфетти-крупинки
-	for i in 7:
-		var a := float(i) * 2.4 + t * 1.3
-		var rr := r * (0.35 + 0.45 * fposmod(float(i) * 0.37, 1.0))
-		var p := center + Vector2(cos(a), sin(a)) * rr * s
-		var c := Color.from_hsv(fposmod(float(i) / 7.0 + 0.5, 1.0), 0.9, 0.95)
-		var dir := Vector2.from_angle(a * 1.7)
-		ci.draw_line(p - dir * 7.0 * s, p + dir * 7.0 * s, Color.WHITE, 8.0 * s, true)
-		ci.draw_line(p - dir * 6.0 * s, p + dir * 6.0 * s, c, 5.0 * s, true)
-	# стеклянный блик
+
+
+## Положение/поворот конфетти i: origin — центр, x — направление.
+static func rainbow_confetto_xf(center: Vector2, size: float, i: int, t: float) -> Transform2D:
+	var s := _xf(center, size).get_scale().x
+	var a := float(i) * 2.4 + t * 1.3
+	var rr := RAINBOW_R * (0.35 + 0.45 * fposmod(float(i) * 0.37, 1.0))
+	var p := center + Vector2(cos(a), sin(a)) * rr * s
+	return Transform2D(a * 1.7, p)
+
+
+## Крупинка конфетти: белая подложка + цветная полоска. s — масштаб дизайн-единицы.
+static func rainbow_confetto(ci: CanvasItem, i: int, p: Vector2, dir: Vector2, s: float) -> void:
+	var c := Color.from_hsv(fposmod(float(i) / 7.0 + 0.5, 1.0), 0.9, 0.95)
+	ci.draw_line(p - dir * 7.0 * s, p + dir * 7.0 * s, Color.WHITE, 8.0 * s, true)
+	ci.draw_line(p - dir * 6.0 * s, p + dir * 6.0 * s, c, 5.0 * s, true)
+
+
+## Стеклянный блик и обводка поверх колеса.
+static func rainbow_top(ci: CanvasItem, center: Vector2, size: float) -> void:
+	var xf := _xf(center, size)
+	var s := xf.get_scale().x
 	var spec: PackedVector2Array = _cached("rb_spec", func() -> PackedVector2Array:
 		var arr := _intersect(_circle(Vector2.ZERO, Vector2(70, 70), 40), _circle(Vector2(-8, -42), Vector2(58, 34), 40))
 		return arr[0] if not arr.is_empty() else PackedVector2Array())
 	var spx := xf * spec
 	var sy := _y_range(spx)
 	fill_gradient(ci, spx, Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.5), Color(1, 1, 1, 0.05), sy.x, sy.y)
-	_aa_edge(ci, _circle(center, Vector2(r + OUTLINE_W, r + OUTLINE_W) * s, 56), Color("#2b1450"), 1.5)
-	# вращающиеся искры
-	for i in 3:
-		var a := t * 2.0 + TAU * float(i) / 3.0
-		var tw := 0.5 + 0.5 * sin(t * 5.0 + float(i) * 2.0)
-		sparkle(ci, center + Vector2(cos(a), sin(a)) * size * 0.40, size * (0.05 + 0.06 * tw))
+	_aa_edge(ci, _circle(center, Vector2(RAINBOW_R + OUTLINE_W, RAINBOW_R + OUTLINE_W) * s, 56), Color("#2b1450"), 1.5)
+
+
+## Вращающаяся искра i: (x, y) — позиция, z — радиус.
+static func rainbow_sparkle(center: Vector2, size: float, i: int, t: float) -> Vector3:
+	var a := t * 2.0 + TAU * float(i) / 3.0
+	var tw := 0.5 + 0.5 * sin(t * 5.0 + float(i) * 2.0)
+	var p := center + Vector2(cos(a), sin(a)) * size * 0.40
+	return Vector3(p.x, p.y, size * (0.05 + 0.06 * tw))
+
+
+const CARROT_ROT := -0.38
 
 
 static func draw_carrot(ci: CanvasItem, center: Vector2, size: float, t: float = 0.0) -> void:
 	var sway := sin(t * 3.0) * 0.06
-	var xf := _xf(center, size, -0.38 + sway)
+	carrot_leaves(ci, center, size, sway)
+	carrot_body(ci, center, size, sway)
+
+
+## Точка крепления ботвы (смещение от центра, px) при покачивании sway.
+static func carrot_pivot(size: float, sway: float = 0.0) -> Vector2:
+	return _xf(Vector2.ZERO, size, CARROT_ROT + sway) * Vector2(0, -44)
+
+
+static func carrot_leaves(ci: CanvasItem, center: Vector2, size: float, sway: float) -> void:
+	var xf := _xf(center, size, CARROT_ROT + sway)
+	var leaf_col := Palette.CARROT_LEAF
+	var leaves: Array[float] = [-0.5, 0.0, 0.5]
+	for la: float in leaves:
+		var lxf := xf * Transform2D(la + sway * 2.0, Vector2(0, -44))
+		var leaf: PackedVector2Array = _cached("carrot_leaf", func() -> PackedVector2Array:
+			return _circle(Vector2(0, -32), Vector2(15, 36), 24))
+		var lo: PackedVector2Array = _cached("carrot_leaf_o", func() -> PackedVector2Array: return offset(leaf, 7.0))
+		_fill(ci, lxf * lo, Color("#0f4a1e"))
+		var lp := lxf * leaf
+		var yr := _y_range(lp)
+		fill_gradient(ci, lp, leaf_col.lightened(0.45), leaf_col, leaf_col.darkened(0.35), yr.x, yr.y)
+
+
+static func carrot_body(ci: CanvasItem, center: Vector2, size: float, sway: float) -> void:
+	var xf := _xf(center, size, CARROT_ROT + sway)
 	var s := xf.get_scale().x
 	var body: PackedVector2Array = _cached("carrot_body", func() -> PackedVector2Array:
 		var pts := PackedVector2Array()
@@ -561,18 +690,6 @@ static func draw_carrot(ci: CanvasItem, center: Vector2, size: float, t: float =
 			var w := 44.0 * pow(1.0 - k, 0.75) + 3.0
 			pts.append(Vector2(-w, y))
 		return round_poly(pts, 6.0))
-	# ботва
-	var leaf_col := Palette.CARROT_LEAF
-	var leaves: Array[float] = [-0.5, 0.0, 0.5]
-	for la: float in leaves:
-		var lxf := xf * Transform2D(la + sway * 2.0, Vector2(0, -44))
-		var leaf: PackedVector2Array = _cached("carrot_leaf", func() -> PackedVector2Array:
-			return _circle(Vector2(0, -32), Vector2(15, 36), 24))
-		var lo: PackedVector2Array = _cached("carrot_leaf_o", func() -> PackedVector2Array: return offset(leaf, 7.0))
-		_fill(ci, lxf * lo, Color("#0f4a1e"))
-		var lp := lxf * leaf
-		var yr := _y_range(lp)
-		fill_gradient(ci, lp, leaf_col.lightened(0.45), leaf_col, leaf_col.darkened(0.35), yr.x, yr.y)
 	glossy_body(ci, body, xf, Palette.CARROT, Color("#ffc08a"), Color("#c24f00"), "carrot")
 	# бороздки
 	for k in 4:

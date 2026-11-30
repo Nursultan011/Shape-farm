@@ -88,6 +88,14 @@ func _swap_screen(node: Control, name_id: String) -> void:
 	node.modulate.a = 0.0
 	var t2 := node.create_tween()
 	t2.tween_property(node, "modulate:a", 1.0, 0.25)
+	# Карта полностью закрывает небо — после появления не тратим на него заливку экрана
+	# (шейдер неба — самая дорогая по пикселям вещь в кадре).
+	if sky != null:
+		sky.visible = true
+		if name_id == "map":
+			t2.tween_callback(func() -> void:
+				if current == "map" and map_screen == node and is_instance_valid(node):
+					sky.visible = false)
 	current = name_id
 	map_screen = node as MapScreen if name_id == "map" else null
 	level_screen = node as LevelScreen if name_id == "level" else null

@@ -489,6 +489,9 @@ func _on_level() -> String:
 		check(false, "no hint on a stable board (L%d) — shuffle should have happened" % n)
 		await _frames(5)
 		return "level:nohint"
+	# туториал-карточка могла появиться, пока шли проверки выше — тогда сначала она
+	if ls.tutorial != null and is_instance_valid(ls.tutorial) and ls.tutorial.mode != "swap" and not ls.tutorial._closing:
+		return "level:tutorial-appeared"
 	var m0: int = b.logic.moves_left
 	if hint.size() >= 2:
 		await _swipe(b, hint[0], hint[1])
@@ -496,10 +499,17 @@ func _on_level() -> String:
 	else:
 		await _tap_cell(b, hint[0])
 		stats["taps"] += 1
-	await _frames(2)
+	# ход регистрируется на отпускании; под нагрузкой даём несколько кадров, а не ровно 2
+	for _i in 10:
+		await _frames(1)
+		if not is_instance_valid(b) or b.logic.moves_left != m0 or b.busy:
+			break
 	if not is_instance_valid(b):
 		return "level:gone"
 	if b.logic.moves_left == m0 and not b.busy:
+		# ввод мог законно перехватить модальный туториал/попап, появившийся во время свайпа
+		if (ls.tutorial != null and is_instance_valid(ls.tutorial) and ls.tutorial.mode != "swap") or not _open_popups().is_empty() or ls.finished:
+			return "level:input-intercepted"
 		var hov := get_viewport().gui_get_hovered_control()
 		check(false, "input %s on L%d did not register (hint %s, moves_made=%d, hovered=%s, tutorial=%s, popups=%d) board: pressing=%s press_cell=%s selected=%s busy=%s game_over=%s" % ["swipe" if hint.size() >= 2 else "tap", n, str(hint), ls.moves_made, str(hov) + (" " + str(hov.get_path()) if hov != null else ""), str(ls.tutorial), _open_popups().size(), b._pressing, b._press_cell, b._selected, b.busy, b._game_over] + " " + last_swipe_dbg)
 		if hint.size() >= 2:

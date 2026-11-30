@@ -2,6 +2,12 @@ class_name MapContent
 extends Control
 ## Полотно карты: зоны (фон, холмы, декор), извилистая дорога, кружки уровней, баннеры зон,
 ## постройки фермы в конце каждой зоны. Уровень 1 внизу, дорога идёт вверх.
+##
+## Производительность: вся статичная графика (зоны, декор, дорога, баннеры, кружки уровней)
+## запекается кусками по CHUNK_H логических пикселей (ArtCache, ключ включает «подпись» состояния
+## уровней куска). Рисуются только куски рядом с экраном (дочерние узлы — отсечение Godot),
+## дальние текстуры освобождаются. Кружки перезапекаются только в кусках, где изменилось состояние.
+## Постройки — отдельные узлы (MapBuilding), маркер текущего уровня — MapMarker (transform).
 
 const SPACING := 150.0
 const ZONE_GAP := 470.0
@@ -17,21 +23,77 @@ var _decor: Array[Dictionary] = []
 var _road: PackedVector2Array = PackedVector2Array()
 var _buildings: Array[Control] = []
 
+const CHUNK_H := 512.0
+const BAKE_MARGIN := 0.5     ## запекать куски в пределах ±0.5 экрана от видимой области
+const KEEP_MARGIN := 1.0     ## дальше ±1 экрана — освобождать текстуры (память)
+var _chunks: Array[Control] = []
+var _chunk_keys: PackedStringArray = PackedStringArray()
+## Какие куски сейчас лежат в ArtCache (общий для всех экземпляров карты: экран карты
+## пересоздаётся при каждом show_map, а текстуры переживают его).
+static var _baked_keys: Dictionary = {}
+static var _geo_cache: Dictionary = {}    ## "ширина:уровней" -> [дорога, декор]   ## индекс куска -> ключ ArtCache
+var _built_width := -1.0
+var _view := Vector2(0, 1280)
+var _prefetch: Array[int] = []  ## (верх видимой области, высота) в координатах полотна
+
+
+## Кусок запечённой карты.
+class Chunk extends Control:
+	var content: MapContent
+	var index := 0
+	var top := 0.0
+	var _proc: Node2D
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var tex := content.chunk_tex(index)
+		if tex != null:
+			draw_texture_rect(tex, Rect2(Vector2.ZERO, size), false)
+			return
+		# Без ArtCache (headless): процедурно, через смещённый дочерний узел.
+		if _proc == null:
+			_proc = Node2D.new()
+			_proc.position = Vector2(0, -top)
+			_proc.draw.connect(func() -> void: content.draw_region(_proc, top, top + size.y))
+			add_child(_proc)
+		_proc.queue_redraw()
+
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _ready() -> void:
+	set_process(not _prefetch.is_empty())
 
 
 func rebuild(width: float) -> void:
 	level_count = Game.levels_count()
 	zones = int(ceil(level_count / 10.0))
 	var h := BOTTOM_PAD + (level_count - 1) * SPACING + (zones - 1) * ZONE_GAP + TOP_PAD
+	var same := is_equal_approx(width, _built_width) and is_equal_approx(size.y, h)
 	size = Vector2(width, h)
 	custom_minimum_size = size
-	_build_road()
-	_build_decor()
+	if same:
+		return
+	if _baked_keys.size() > 0 and not _baked_keys.values().all(func(k: String) -> bool: return k.begins_with("map:%d:" % int(width))):
+		ArtCache.forget("map:")   # ширина изменилась — старые куски не нужны
+		_baked_keys.clear()
+	_built_width = width
+	# Дорога и декор зависят только от ширины и числа уровней — считаем один раз на процесс
+	# (экран карты пересоздаётся при каждом show_map; раскладка декора — сотни тысяч проверок).
+	var geo_key := "%d:%d" % [int(width), level_count]
+	if _geo_cache.has(geo_key):
+		_road = _geo_cache[geo_key][0]
+		_decor = _geo_cache[geo_key][1]
+	else:
+		_build_road()
+		_build_decor()
+		_geo_cache[geo_key] = [_road, _decor]
+	_build_chunks()
 	_build_buildings()
-	queue_redraw()
 
 
 func amplitude() -> float:
@@ -119,7 +181,7 @@ func _near_road(p: Vector2, margin: float) -> bool:
 
 
 func _build_decor() -> void:
-	_decor.clear()
+	_decor = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2026
 	var count := int(size.y / 46.0)
@@ -148,6 +210,7 @@ func _build_buildings() -> void:
 	_buildings.clear()
 	for z in zones:
 		var spot := MapBuilding.new()
+		spot.name = "Building%d" % z
 		spot.index = z
 		add_child(spot)
 		var p := building_pos(z)
@@ -156,44 +219,192 @@ func _build_buildings() -> void:
 		_buildings.append(spot)
 
 
+func _build_chunks() -> void:
+	for c in _chunks:
+		c.queue_free()
+	_chunks.clear()
+	var n := int(ceil(size.y / CHUNK_H))
+	_chunk_keys.resize(n)
+	for i in n:
+		var c := Chunk.new()
+		c.content = self
+		c.index = i
+		c.top = i * CHUNK_H
+		c.position = Vector2(0, c.top)
+		c.size = Vector2(size.x, minf(CHUNK_H, size.y - c.top))
+		c.material = Baked.material()
+		c.visible = false
+		c.name = "Chunk%d" % i
+		add_child(c)
+		move_child(c, i)   # куски — самый нижний слой (под маркером и постройками)
+		_chunks.append(c)
+		_chunk_keys[i] = ""
+	_update_chunks()
+
+
+## Видимая область полотна (из MapScreen при прокрутке): показывает/запекает ближние куски,
+## освобождает дальние.
+func set_view(top: float, height: float) -> void:
+	_view = Vector2(top, height)
+	_update_chunks()
+
+
+func _update_chunks() -> void:
+	if _chunks.is_empty():
+		return
+	var h := maxf(_view.y, 1.0)
+	var bake_top := _view.x - h * BAKE_MARGIN
+	var bake_bottom := _view.x + h * (1.0 + BAKE_MARGIN)
+	var keep_top := _view.x - h * KEEP_MARGIN
+	var keep_bottom := _view.x + h * (1.0 + KEEP_MARGIN)
+	_prefetch.clear()
+	for i in _chunks.size():
+		var c: Chunk = _chunks[i]
+		var c_top := c.top
+		var c_bottom := c.top + c.size.y
+		var on_screen := c_bottom >= _view.x - 32.0 and c_top <= _view.x + h + 32.0
+		var near := c_bottom >= bake_top and c_top <= bake_bottom
+		if on_screen or (near and is_chunk_baked(i)):
+			if not c.visible:
+				c.visible = true
+				c.queue_redraw()
+		elif near:
+			# запас вокруг экрана запекаем заранее, но не больше одного куска за кадр
+			c.visible = false
+			_prefetch.append(i)
+		else:
+			c.visible = false
+			if c_bottom < keep_top or c_top > keep_bottom:
+				_release_chunk(i)
+	set_process(not _prefetch.is_empty())
+
+
+func _process(_delta: float) -> void:
+	if _prefetch.is_empty():
+		set_process(false)
+		return
+	var i: int = _prefetch.pop_front()
+	var c: Chunk = _chunks[i]
+	c.visible = true
+	c.queue_redraw()
+
+
+func is_chunk_baked(i: int) -> bool:
+	return _baked_keys.has(i) and ArtCache.has_tex(String(_baked_keys[i]))
+
+
+func _release_chunk(i: int) -> void:
+	if _baked_keys.has(i):
+		ArtCache.forget(String(_baked_keys[i]))
+		_baked_keys.erase(i)
+	_chunk_keys[i] = ""
+
+
+## Подпись состояния куска: всё, что в нём зависит от прогресса игрока.
+func _chunk_sig(i: int) -> String:
+	var top := i * CHUNK_H
+	var bottom := top + CHUNK_H
+	var parts := PackedStringArray()
+	parts.append("%d" % int(size.x))
+	var cur := Game.current_level()
+	for n in range(1, level_count + 1):
+		var y := level_pos(n).y
+		if y < top - 120.0 or y > bottom + 120.0:
+			continue
+		var is_current := n == cur and not Game.is_completed(n)
+		parts.append("%d:%d:%d:%d" % [n, int(Game.is_unlocked(n)), Game.stars_of(n), int(is_current)])
+	return "|".join(parts)
+
+
+## Текстура куска i (запекается при первом запросе) или null без ArtCache.
+func chunk_tex(i: int) -> Texture2D:
+	if not Baked.enabled():
+		return null
+	var key := "map:%d:%d:%s" % [int(size.x), i, _chunk_sig(i).md5_text()]
+	if _chunk_keys[i] != key:
+		var old: String = _baked_keys.get(i, "")
+		if old != "" and old != key:
+			# старая версия этого куска (другое состояние уровней) больше не нужна
+			ArtCache.forget(old)
+		_baked_keys[i] = key
+		_chunk_keys[i] = key
+	var c: Chunk = _chunks[i]
+	var top := c.top
+	var bottom := c.top + c.size.y
+	return ArtCache.get_tex_logical(key, c.size, func(ci: CanvasItem) -> void:
+		draw_region(ci, top, bottom), Vector2(0, top))
+
+
 func refresh() -> void:
 	for b in _buildings:
-		b.queue_redraw()
-	queue_redraw()
+		(b as MapBuilding).refresh()
+	# перезапекаются только куски, у которых изменилась подпись (см. chunk_tex)
+	for c in _chunks:
+		if c.visible:
+			c.queue_redraw()
+
+
+## Число запечённых сейчас кусков (для тестов/профилировщика).
+func baked_chunks() -> int:
+	var n := 0
+	for i in _chunks.size():
+		if _chunks[i].visible and is_chunk_baked(i):
+			n += 1
+	return n
 
 
 # ---------------------------------------------------------------------
-# Рисование
+# Рисование (в координатах полотна; рисуется только то, что задевает полосу top..bottom)
 # ---------------------------------------------------------------------
 
-func _draw() -> void:
-	_draw_zones()
+var _r0 := 0.0     ## текущая полоса отрисовки
+var _r1 := 0.0
+
+
+func _in(y0: float, y1: float) -> bool:
+	return y1 >= _r0 and y0 <= _r1
+
+
+func draw_region(ci: CanvasItem, top: float, bottom: float) -> void:
+	_r0 = top
+	_r1 = bottom
+	_draw_zones(ci)
 	for d in _decor:
-		_draw_decor(d)
-	_draw_road()
+		var p: Vector2 = d["pos"]
+		if _in(p.y - 150.0, p.y + 20.0):
+			_draw_decor(ci, d)
+	_draw_road(ci)
 	for z in zones:
-		_draw_banner(z)
-	_draw_top_sign()
+		var by := banner_y(z)
+		if _in(by - 90.0, by + 90.0):
+			_draw_banner(ci, z)
+	var ts := level_pos(level_count).y - 230.0
+	if _in(ts - 60.0, ts + 60.0):
+		_draw_top_sign(ci)
 	for n in range(1, level_count + 1):
-		_draw_node(n)
+		var y := level_pos(n).y
+		if _in(y - 110.0, y + 110.0):
+			_draw_node(ci, n)
 
 
 func _zone_ground(z: int) -> Color:
 	return Color(ZONE_GROUND[z % ZONE_GROUND.size()])
 
 
-func _draw_zones() -> void:
+func _draw_zones(ci: CanvasItem) -> void:
 	for z in zones:
 		var b := zone_bounds(z)
 		var top := b.x
 		var bottom := b.y
 		var ground := _zone_ground(z)
 		var next_ground := _zone_ground(z + 1) if z < zones - 1 else ground
+		if not _in(top, bottom):
+			continue
 		# основная заливка + мягкий переход к следующей зоне сверху
-		draw_rect(Rect2(0, top + 120, size.x, bottom - top - 120), ground)
+		ci.draw_rect(Rect2(0, top + 120, size.x, bottom - top - 120), ground)
 		var blend_top := top
 		var cols := PackedColorArray([next_ground, next_ground, ground, ground])
-		draw_polygon(PackedVector2Array([Vector2(0, blend_top), Vector2(size.x, blend_top), Vector2(size.x, top + 121), Vector2(0, top + 121)]), cols)
+		ci.draw_polygon(PackedVector2Array([Vector2(0, blend_top), Vector2(size.x, blend_top), Vector2(size.x, top + 121), Vector2(0, top + 121)]), cols)
 		# холмы
 		var zc := Palette.zone(z)
 		var hill := ground.darkened(0.12) if z % 8 != 6 else Color("#c8e8f5")
@@ -204,8 +415,9 @@ func _draw_zones() -> void:
 			var cx := rng.randf_range(-0.1, 1.1) * size.x
 			var rx := rng.randf_range(160, 300)
 			var ry := rng.randf_range(50, 90)
-			draw_colored_polygon(Icons.ellipse_pts(Vector2(cx, y), rx, ry, 36), Color(hill, 0.55))
-			draw_colored_polygon(Icons.ellipse_pts(Vector2(cx - rx * 0.15, y - ry * 0.25), rx * 0.6, ry * 0.45, 24), Color(1, 1, 1, 0.14))
+			if _in(y - ry, y + ry):
+				ci.draw_colored_polygon(Icons.ellipse_pts(Vector2(cx, y), rx, ry, 36), Color(hill, 0.55))
+				ci.draw_colored_polygon(Icons.ellipse_pts(Vector2(cx - rx * 0.15, y - ry * 0.25), rx * 0.6, ry * 0.45, 24), Color(1, 1, 1, 0.14))
 			y -= rng.randf_range(160, 260)
 		# грядки-полоски
 		var rows_y := bottom - 260.0
@@ -213,26 +425,39 @@ func _draw_zones() -> void:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			var x0 := size.x * 0.5 + side * size.x * 0.36
 			for k in 4:
+				if not _in(rows_y - 20.0, rows_y + 70.0):
+					break
 				var ry2 := rows_y + k * 14.0
-				draw_line(Vector2(x0 - 70, ry2), Vector2(x0 + 70, ry2 - 6), Color(ground.darkened(0.12), 0.7), 7.0, true)
+				ci.draw_line(Vector2(x0 - 70, ry2), Vector2(x0 + 70, ry2 - 6), Color(ground.darkened(0.12), 0.7), 7.0, true)
 			rows_y -= rng.randf_range(700, 1100)
 
 
-func _draw_road() -> void:
+func _draw_road(ci: CanvasItem) -> void:
 	if _road.size() < 2:
 		return
-	draw_polyline(_road, Color(0.2, 0.1, 0.05, 0.18), 88.0, true)
-	draw_polyline(_road, Color("#d9a05b"), 76.0, true)
-	draw_polyline(_road, Color("#ffe3a6"), 62.0, true)
-	draw_polyline(_road, Color("#fff1cc"), 34.0, true)
+	# часть дороги, задевающая полосу (+1 точка с каждой стороны, концы — за краем полосы)
+	var i0 := -1
+	var i1 := -1
+	for i in _road.size():
+		if _road[i].y >= _r0 - 60.0 and _road[i].y <= _r1 + 60.0:
+			if i0 < 0:
+				i0 = i
+			i1 = i
+	if i0 >= 0:
+		var part := _road.slice(maxi(0, i0 - 1), mini(_road.size(), i1 + 2))
+		if part.size() >= 2:
+			ci.draw_polyline(part, Color(0.2, 0.1, 0.05, 0.18), 88.0, true)
+			ci.draw_polyline(part, Color("#d9a05b"), 76.0, true)
+			ci.draw_polyline(part, Color("#ffe3a6"), 62.0, true)
+			ci.draw_polyline(part, Color("#fff1cc"), 34.0, true)
 	# пунктир
 	var acc := 0.0
 	for i in _road.size() - 1:
 		var a := _road[i]
 		var b := _road[i + 1]
 		var seg := a.distance_to(b)
-		if int(acc / 28.0) % 2 == 0:
-			draw_line(a, b, Color(1, 1, 1, 0.9), 6.0, true)
+		if int(acc / 28.0) % 2 == 0 and _in(minf(a.y, b.y) - 6.0, maxf(a.y, b.y) + 6.0):
+			ci.draw_line(a, b, Color(1, 1, 1, 0.9), 6.0, true)
 		acc += seg
 	# камешки по краям
 	var rng := RandomNumberGenerator.new()
@@ -242,41 +467,44 @@ func _draw_road() -> void:
 		var b := _road[mini(i + 1, _road.size() - 1)]
 		var nrm := (b - a).normalized().orthogonal()
 		var side := 1.0 if rng.randf() < 0.5 else -1.0
-		draw_circle(a + nrm * side * 40.0, rng.randf_range(3, 6), Color("#c98b46"))
+		var rad := rng.randf_range(3, 6)
+		var pp := a + nrm * side * 40.0
+		if _in(pp.y - 8.0, pp.y + 8.0):
+			ci.draw_circle(pp, rad, Color("#c98b46"))
 
 
-func _draw_decor(d: Dictionary) -> void:
+func _draw_decor(ci: CanvasItem, d: Dictionary) -> void:
 	var p: Vector2 = d["pos"]
 	var s: float = d["s"]
 	var z: int = d["zone"]
 	var kind: int = d["kind"]
-	draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, 4), 24 * s, 7 * s, 16), Color(0.1, 0.25, 0.05, 0.18))
+	ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, 4), 24 * s, 7 * s, 16), Color(0.1, 0.25, 0.05, 0.18))
 	var theme_kind := z % 8
 	if kind <= 1:
-		_tree(p, s, theme_kind)
+		_tree(ci, p, s, theme_kind)
 	elif kind == 2:
-		_bush(p, s, theme_kind)
+		_bush(ci, p, s, theme_kind)
 	elif kind == 3:
-		_flower_patch(p, s, z)
+		_flower_patch(ci, p, s, z)
 	elif kind == 4:
-		_special_decor(p, s, theme_kind)
+		_special_decor(ci, p, s, theme_kind)
 	else:
-		_tree(p, s * 0.8, theme_kind)
+		_tree(ci, p, s * 0.8, theme_kind)
 
 
-func _tree(p: Vector2, s: float, t: int) -> void:
+func _tree(ci: CanvasItem, p: Vector2, s: float, t: int) -> void:
 	if t == 4 or t == 6:
 		# ёлка (лес / зима)
-		draw_rect(Rect2(p.x - 5 * s, p.y - 14 * s, 10 * s, 16 * s), Color("#8a4a1c"))
+		ci.draw_rect(Rect2(p.x - 5 * s, p.y - 14 * s, 10 * s, 16 * s), Color("#8a4a1c"))
 		var green := Color("#2f9e5a") if t == 4 else Color("#4caf8a")
 		for k in 3:
 			var w := (34.0 - k * 8.0) * s
 			var y0 := p.y - (10.0 + k * 20.0) * s
-			draw_colored_polygon(PackedVector2Array([Vector2(p.x - w, y0), Vector2(p.x, y0 - 34 * s), Vector2(p.x + w, y0)]), green.lightened(k * 0.08))
+			ci.draw_colored_polygon(PackedVector2Array([Vector2(p.x - w, y0), Vector2(p.x, y0 - 34 * s), Vector2(p.x + w, y0)]), green.lightened(k * 0.08))
 		if t == 6:
-			draw_colored_polygon(PackedVector2Array([Vector2(p.x - 10 * s, p.y - 84 * s), Vector2(p.x, p.y - 104 * s), Vector2(p.x + 10 * s, p.y - 84 * s)]), Color.WHITE)
+			ci.draw_colored_polygon(PackedVector2Array([Vector2(p.x - 10 * s, p.y - 84 * s), Vector2(p.x, p.y - 104 * s), Vector2(p.x + 10 * s, p.y - 84 * s)]), Color.WHITE)
 		return
-	draw_rect(Rect2(p.x - 6 * s, p.y - 30 * s, 12 * s, 32 * s), Color("#9a5a2a"))
+	ci.draw_rect(Rect2(p.x - 6 * s, p.y - 30 * s, 12 * s, 32 * s), Color("#9a5a2a"))
 	var canopy := Color("#3fbf55")
 	if t == 7:
 		canopy = Palette.piece(int(p.x) % 6).lightened(0.15)
@@ -284,96 +512,96 @@ func _tree(p: Vector2, s: float, t: int) -> void:
 		canopy = Color("#8a6cff")
 	elif t == 3:
 		canopy = Color("#ff9f43")
-	draw_circle(p + Vector2(0, -50) * s, 30 * s, canopy.darkened(0.12))
-	draw_circle(p + Vector2(-18, -40) * s, 22 * s, canopy)
-	draw_circle(p + Vector2(18, -42) * s, 22 * s, canopy)
-	draw_circle(p + Vector2(0, -60) * s, 22 * s, canopy.lightened(0.12))
-	draw_circle(p + Vector2(-8, -66) * s, 8 * s, Color(1, 1, 1, 0.3))
+	ci.draw_circle(p + Vector2(0, -50) * s, 30 * s, canopy.darkened(0.12))
+	ci.draw_circle(p + Vector2(-18, -40) * s, 22 * s, canopy)
+	ci.draw_circle(p + Vector2(18, -42) * s, 22 * s, canopy)
+	ci.draw_circle(p + Vector2(0, -60) * s, 22 * s, canopy.lightened(0.12))
+	ci.draw_circle(p + Vector2(-8, -66) * s, 8 * s, Color(1, 1, 1, 0.3))
 	if t == 1:
 		for k in 4:
-			draw_circle(p + Vector2(-16 + k * 11, -48 + (k % 2) * 12) * s, 4.5 * s, Color("#ff4d6d"))
+			ci.draw_circle(p + Vector2(-16 + k * 11, -48 + (k % 2) * 12) * s, 4.5 * s, Color("#ff4d6d"))
 
 
-func _bush(p: Vector2, s: float, t: int) -> void:
+func _bush(ci: CanvasItem, p: Vector2, s: float, t: int) -> void:
 	var c := Color("#46c35a") if t != 6 else Color("#dff6ff")
-	draw_circle(p + Vector2(-14, -12) * s, 16 * s, c.darkened(0.1))
-	draw_circle(p + Vector2(14, -12) * s, 16 * s, c.darkened(0.1))
-	draw_circle(p + Vector2(0, -20) * s, 19 * s, c)
-	draw_circle(p + Vector2(-5, -27) * s, 6 * s, Color(1, 1, 1, 0.35))
+	ci.draw_circle(p + Vector2(-14, -12) * s, 16 * s, c.darkened(0.1))
+	ci.draw_circle(p + Vector2(14, -12) * s, 16 * s, c.darkened(0.1))
+	ci.draw_circle(p + Vector2(0, -20) * s, 19 * s, c)
+	ci.draw_circle(p + Vector2(-5, -27) * s, 6 * s, Color(1, 1, 1, 0.35))
 	if t == 1 or t == 4:
 		var berry := Color("#3d5bff") if t == 4 else Color("#ff4d6d")
 		for k in 5:
-			draw_circle(p + Vector2(-14 + k * 7, -14 - (k % 2) * 9) * s, 4 * s, berry)
+			ci.draw_circle(p + Vector2(-14 + k * 7, -14 - (k % 2) * 9) * s, 4 * s, berry)
 
 
-func _flower_patch(p: Vector2, s: float, z: int) -> void:
+func _flower_patch(ci: CanvasItem, p: Vector2, s: float, z: int) -> void:
 	for k in 4:
 		var q := p + Vector2(-18 + k * 12, -(k % 2) * 8) * s
-		draw_line(q, q + Vector2(0, -16) * s, Color("#2f9e5a"), 3)
+		ci.draw_line(q, q + Vector2(0, -16) * s, Color("#2f9e5a"), 3)
 		var col := Palette.piece(z + k).lightened(0.25)
 		for i in 5:
 			var a := TAU * i / 5.0
-			draw_circle(q + Vector2(0, -18) * s + Vector2(cos(a), sin(a)) * 5 * s, 4 * s, col)
-		draw_circle(q + Vector2(0, -18) * s, 3 * s, Color("#ffd23f"))
+			ci.draw_circle(q + Vector2(0, -18) * s + Vector2(cos(a), sin(a)) * 5 * s, 4 * s, col)
+		ci.draw_circle(q + Vector2(0, -18) * s, 3 * s, Color("#ffd23f"))
 
 
-func _special_decor(p: Vector2, s: float, t: int) -> void:
+func _special_decor(ci: CanvasItem, p: Vector2, s: float, t: int) -> void:
 	match t:
 		2:  # подсолнух
-			draw_line(p, p + Vector2(0, -50) * s, Color("#2f9e5a"), 5)
+			ci.draw_line(p, p + Vector2(0, -50) * s, Color("#2f9e5a"), 5)
 			for i in 12:
 				var a := TAU * i / 12.0
-				draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, -54) * s + Vector2(cos(a), sin(a)) * 14 * s, 7 * s, 7 * s, 8), Color("#ffc928"))
-			draw_circle(p + Vector2(0, -54) * s, 10 * s, Color("#8a4a1c"))
+				ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, -54) * s + Vector2(cos(a), sin(a)) * 14 * s, 7 * s, 7 * s, 8), Color("#ffc928"))
+			ci.draw_circle(p + Vector2(0, -54) * s, 10 * s, Color("#8a4a1c"))
 		3:  # тыква
 			for k in 3:
-				draw_colored_polygon(Icons.ellipse_pts(p + Vector2(-10 + k * 10, -18) * s, 13 * s, 17 * s, 16), Color("#ff8a1f").darkened(0.08 * (k % 2)))
-			draw_rect(Rect2(p.x - 3 * s, p.y - 40 * s, 6 * s, 8 * s), Color("#2f9e5a"))
+				ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(-10 + k * 10, -18) * s, 13 * s, 17 * s, 16), Color("#ff8a1f").darkened(0.08 * (k % 2)))
+			ci.draw_rect(Rect2(p.x - 3 * s, p.y - 40 * s, 6 * s, 8 * s), Color("#2f9e5a"))
 		6:  # снеговик
-			draw_circle(p + Vector2(0, -16) * s, 17 * s, Color.WHITE)
-			draw_circle(p + Vector2(0, -42) * s, 12 * s, Color.WHITE)
-			draw_colored_polygon(PackedVector2Array([p + Vector2(0, -44) * s, p + Vector2(12, -41) * s, p + Vector2(0, -39) * s]), Color("#ff7a1a"))
+			ci.draw_circle(p + Vector2(0, -16) * s, 17 * s, Color.WHITE)
+			ci.draw_circle(p + Vector2(0, -42) * s, 12 * s, Color.WHITE)
+			ci.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -44) * s, p + Vector2(12, -41) * s, p + Vector2(0, -39) * s]), Color("#ff7a1a"))
 		5:  # грибок
-			draw_rect(Rect2(p.x - 6 * s, p.y - 22 * s, 12 * s, 22 * s), Color("#fff7e8"))
-			draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, -24) * s, 22 * s, 14 * s, 18, PI, TAU), Color("#ff4d6d"))
-			draw_circle(p + Vector2(-8, -30) * s, 3.5 * s, Color.WHITE)
-			draw_circle(p + Vector2(7, -32) * s, 3 * s, Color.WHITE)
+			ci.draw_rect(Rect2(p.x - 6 * s, p.y - 22 * s, 12 * s, 22 * s), Color("#fff7e8"))
+			ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, -24) * s, 22 * s, 14 * s, 18, PI, TAU), Color("#ff4d6d"))
+			ci.draw_circle(p + Vector2(-8, -30) * s, 3.5 * s, Color.WHITE)
+			ci.draw_circle(p + Vector2(7, -32) * s, 3 * s, Color.WHITE)
 		_:  # стожок сена
-			draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, -16) * s, 26 * s, 20 * s, 20, PI, TAU), Palette.HAY)
-			draw_rect(Rect2(p.x - 26 * s, p.y - 16 * s, 52 * s, 14 * s), Palette.HAY)
-			draw_line(p + Vector2(-20, -10) * s, p + Vector2(20, -12) * s, Palette.HAY_DARK, 2)
+			ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, -16) * s, 26 * s, 20 * s, 20, PI, TAU), Palette.HAY)
+			ci.draw_rect(Rect2(p.x - 26 * s, p.y - 16 * s, 52 * s, 14 * s), Palette.HAY)
+			ci.draw_line(p + Vector2(-20, -10) * s, p + Vector2(20, -12) * s, Palette.HAY_DARK, 2)
 
 
-func _draw_banner(z: int) -> void:
+func _draw_banner(ci: CanvasItem, z: int) -> void:
 	var y := banner_y(z)
 	var w := minf(size.x - 120.0, 470.0)
 	var r := Rect2(size.x * 0.5 - w * 0.5, y - 34, w, 68)
 	var zc := Palette.zone(z)
-	Ribbon.draw_ribbon(self, r, (zc["accent"] as Color).darkened(0.05))
+	Ribbon.draw_ribbon(ci, r, (zc["accent"] as Color).darkened(0.05))
 	var f := UiKit.font(900)
 	var fs := 34
 	var t := String(zc["name"])
 	var ts := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 	var pos := Vector2(size.x * 0.5 - ts.x * 0.5, y + fs * 0.33)
-	draw_string_outline(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 9, Icons.OL)
-	draw_string(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+	ci.draw_string_outline(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 9, Icons.OL)
+	ci.draw_string(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 	var sub := "Зона %d" % (z + 1)
 	var f2 := UiKit.font(800)
 	var ts2 := f2.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
 	var p2 := Vector2(size.x * 0.5 - ts2.x * 0.5, y - 44)
-	UiKit.draw_round_rect(self, Rect2(p2 + Vector2(-14, -22), Vector2(ts2.x + 28, 30)), 14, Icons.OL)
-	draw_string(f2, p2, sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color("#ffd23f"))
+	UiKit.draw_round_rect(ci, Rect2(p2 + Vector2(-14, -22), Vector2(ts2.x + 28, 30)), 14, Icons.OL)
+	ci.draw_string(f2, p2, sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color("#ffd23f"))
 
 
-func _draw_top_sign() -> void:
+func _draw_top_sign(ci: CanvasItem) -> void:
 	var p := level_pos(level_count) + Vector2(0, -230)
 	var r := Rect2(p.x - 170, p.y - 50, 340, 100)
-	UiKit.draw_round_rect(self, r.grow(6), 30, Icons.OL)
-	UiKit.draw_round_rect(self, r, 26, Color.WHITE)
+	UiKit.draw_round_rect(ci, r.grow(6), 30, Icons.OL)
+	UiKit.draw_round_rect(ci, r, 26, Color.WHITE)
 	var f := UiKit.font(800)
 	var t := "Скоро новые уровни!"
 	var ts := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 26)
-	draw_string(f, Vector2(p.x - ts.x * 0.5, p.y + 9), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Palette.INK)
+	ci.draw_string(f, Vector2(p.x - ts.x * 0.5, p.y + 9), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Palette.INK)
 
 
 static func difficulty_color(diff: String, bonus: bool) -> Color:
@@ -398,7 +626,7 @@ static func difficulty_text(diff: String, bonus: bool) -> String:
 	return ""
 
 
-func _draw_node(n: int) -> void:
+func _draw_node(ci: CanvasItem, n: int) -> void:
 	var p := level_pos(n)
 	var data := Game.level_data(n)
 	var diff := String(data.get("difficulty", "normal"))
@@ -410,31 +638,31 @@ func _draw_node(n: int) -> void:
 	var base := difficulty_color(diff, bonus)
 	if not unlocked:
 		base = Color("#b7b0c8")
-	draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, r * 0.75), r * 1.05, r * 0.35, 24), Color(0.15, 0.08, 0.02, 0.25))
-	draw_circle(p + Vector2(0, 6), r + 7, Icons.OL)
-	draw_circle(p, r + 7, Icons.OL)
-	draw_circle(p + Vector2(0, 5), r + 2, base.darkened(0.35))
-	draw_circle(p, r + 2, Color.WHITE if unlocked else Color("#ddd8e8"))
-	draw_circle(p, r - 4, base)
-	draw_circle(p + Vector2(0, 5), r - 10, base.darkened(0.08))
-	draw_circle(p, r - 10, base)
-	draw_colored_polygon(Icons.ellipse_pts(p + Vector2(-r * 0.25, -r * 0.42), r * 0.42, r * 0.2, 16), Color(1, 1, 1, 0.45))
+	ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(0, r * 0.75), r * 1.05, r * 0.35, 24), Color(0.15, 0.08, 0.02, 0.25))
+	ci.draw_circle(p + Vector2(0, 6), r + 7, Icons.OL)
+	ci.draw_circle(p, r + 7, Icons.OL)
+	ci.draw_circle(p + Vector2(0, 5), r + 2, base.darkened(0.35))
+	ci.draw_circle(p, r + 2, Color.WHITE if unlocked else Color("#ddd8e8"))
+	ci.draw_circle(p, r - 4, base)
+	ci.draw_circle(p + Vector2(0, 5), r - 10, base.darkened(0.08))
+	ci.draw_circle(p, r - 10, base)
+	ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(-r * 0.25, -r * 0.42), r * 0.42, r * 0.2, 16), Color(1, 1, 1, 0.45))
 	if unlocked:
 		var f := UiKit.font(900)
 		var fs := 36 if n < 100 else 30
 		var t := str(n)
 		var ts := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 		var tp := p + Vector2(-ts.x * 0.5, fs * 0.36)
-		draw_string_outline(f, tp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 9, Icons.OL)
-		draw_string(f, tp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		ci.draw_string_outline(f, tp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 9, Icons.OL)
+		ci.draw_string(f, tp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 	else:
-		Icons.draw(self, "lock", p, r * 1.0)
+		Icons.draw(ci, "lock", p, r * 1.0)
 	# звёзды
 	if stars > 0:
 		for i in 3:
 			var a := -PI / 2 + (i - 1) * 0.62
 			var sp := p + Vector2(cos(a), sin(a)) * (r + 14) + Vector2(0, -4)
-			Icons.draw(self, "star" if i < stars else "star_empty", sp, 32 if i == 1 else 28)
+			Icons.draw(ci, "star" if i < stars else "star_empty", sp, 32 if i == 1 else 28)
 	# бейдж сложности
 	var label := difficulty_text(diff, bonus)
 	if label != "":
@@ -444,11 +672,11 @@ func _draw_node(n: int) -> void:
 		var coin_w := 30.0 if (bonus and unlocked) else 0.0
 		var bw := ts2.x + 24.0 + coin_w
 		var br := Rect2(p.x - bw * 0.5, p.y + r + 6, bw, 30)
-		UiKit.draw_round_rect(self, br.grow(3), 15, Icons.OL)
-		UiKit.draw_round_rect(self, br, 13, base if unlocked else Color("#8f88a3"))
+		UiKit.draw_round_rect(ci, br.grow(3), 15, Icons.OL)
+		UiKit.draw_round_rect(ci, br, 13, base if unlocked else Color("#8f88a3"))
 		if coin_w > 0.0:
-			Icons.draw(self, "coin", Vector2(br.position.x + 18, br.get_center().y), 24)
-		draw_string(f2, Vector2(br.position.x + 12 + coin_w, br.position.y + 22), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2, Color.WHITE)
+			Icons.draw(ci, "coin", Vector2(br.position.x + 18, br.get_center().y), 24)
+		ci.draw_string(f2, Vector2(br.position.x + 12 + coin_w, br.position.y + 22), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2, Color.WHITE)
 
 
 ## Уровень под точкой (координаты полотна) или 0.

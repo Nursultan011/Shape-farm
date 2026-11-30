@@ -18,6 +18,7 @@ func _init(t: String = "", c: Color = Color("#ff5c9a"), fs: int = 38) -> void:
 	font_size = fs
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	custom_minimum_size = Vector2(0, fs * 2.0)
+	material = Baked.material()
 
 
 func _ready() -> void:
@@ -26,6 +27,7 @@ func _ready() -> void:
 	UiKit.full_rect(_label)
 	_label.offset_top = -6
 	resized.connect(queue_redraw)
+	Baked.watch(self)
 
 
 static func draw_ribbon(ci: CanvasItem, r: Rect2, col: Color) -> void:
@@ -49,5 +51,13 @@ static func draw_ribbon(ci: CanvasItem, r: Rect2, col: Color) -> void:
 	UiKit.draw_round_rect(ci, Rect2(body.position + Vector2(10, 6), Vector2(body.size.x - 20, body.size.y * 0.3)), 8, Color(1, 1, 1, 0.3))
 
 
+## Лента запекается (≈10 полигонов → 1 текстура); текст — дочерний Label.
 func _draw() -> void:
-	draw_ribbon(self, Rect2(Vector2(28, 0), Vector2(size.x - 56, size.y)), color)
+	if size.x <= 56.0 or size.y <= 0.0:
+		return
+	var pad := ceilf(maxf(24.0, size.y * 0.36 + 8.0))   # хвостики и обводка выходят за прямоугольник
+	var r := Rect2(Vector2(28, 0), Vector2(size.x - 56, size.y))
+	var sz := size + Vector2(pad, pad) * 2.0
+	var col := color
+	Baked.draw_baked(self, "ribbon:%.1f:%.1f:%s" % [size.x, size.y, col.to_html()], Rect2(-Vector2(pad, pad), sz), func(ci: CanvasItem) -> void:
+		draw_ribbon(ci, Rect2(r.position + Vector2(pad, pad), r.size), col))

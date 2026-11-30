@@ -21,16 +21,20 @@ func _build() -> void:
 	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(glow)
 	UiKit.full_rect(glow)
-	var t0 := Time.get_ticks_msec()
-	glow.draw.connect(func() -> void:
-		var c := glow.size * 0.5
-		var t := (Time.get_ticks_msec() - t0) / 1000.0
-		for i in 12:
-			var a := TAU * i / 12.0 + t * 0.5
-			glow.draw_colored_polygon(PackedVector2Array([c, c + Vector2(cos(a - 0.12), sin(a - 0.12)) * 140, c + Vector2(cos(a + 0.12), sin(a + 0.12)) * 140]), Color(1, 0.9, 0.4, 0.35))
-		glow.draw_circle(c, 70, Color(1, 1, 0.8, 0.5)))
-	var anim_tw := glow.create_tween().set_loops()
-	anim_tw.tween_callback(glow.queue_redraw).set_delay(0.03)
+	# Сияние: лучи запечены в текстуру, вращение — через rotation узла (без перерисовок).
+	var rays := Node2D.new()
+	rays.material = Baked.material()
+	glow.add_child(rays)
+	glow.resized.connect(func() -> void: rays.position = glow.size * 0.5)
+	rays.draw.connect(func() -> void:
+		Baked.draw_baked(rays, "unlock_rays", Rect2(-142, -142, 284, 284), func(ci: CanvasItem) -> void:
+			var c := Vector2(142, 142)
+			for i in 12:
+				var a := TAU * i / 12.0
+				ci.draw_colored_polygon(PackedVector2Array([c, c + Vector2(cos(a - 0.12), sin(a - 0.12)) * 140, c + Vector2(cos(a + 0.12), sin(a + 0.12)) * 140]), Color(1, 0.9, 0.4, 0.35))
+			ci.draw_circle(c, 70, Color(1, 1, 0.8, 0.5))))
+	var anim_tw := rays.create_tween().set_loops()
+	anim_tw.tween_property(rays, "rotation", TAU, TAU / 0.5).from(0.0)
 	var row := UiKit.hbox(10)
 	holder.add_child(row)
 	UiKit.full_rect(row)

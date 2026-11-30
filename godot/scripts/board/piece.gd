@@ -10,21 +10,26 @@ var special: int = 0
 var cell: Vector2i = Vector2i.ZERO
 var size: float = 72.0
 var speed: float = 1.0
+## Атлас запечённых спрайтов (Board выставляет); null → процедурная отрисовка PieceArt.
+var atlas: PieceAtlas
 
 ## Сплющивание (пивот — низ фигурки).
 var squash: Vector2 = Vector2.ONE:
 	set(v):
-		squash = v
-		queue_redraw()
+		if squash != v:
+			squash = v
+			queue_redraw()
 ## Дополнительный «выпуклый» масштаб рисунка (пульс выбора/подсказки).
 var pulse: float = 1.0:
 	set(v):
-		pulse = v
-		queue_redraw()
+		if pulse != v:
+			pulse = v
+			queue_redraw()
 var selected: bool = false:
 	set(v):
 		selected = v
 		_update_process()
+		queue_redraw()
 		if not v:
 			pulse = 1.0
 var hinting: bool = false:
@@ -83,16 +88,25 @@ func _process(delta: float) -> void:
 			var k := cyc / 0.6
 			rotation = sin(k * TAU * 2.0) * 0.16 * (1.0 - k)
 			pulse = 1.0 + 0.08 * sin(k * PI)
-		else:
+		elif pulse != 1.0 or rotation != 0.0:
 			rotation = 0.0
 			pulse = 1.0
-	queue_redraw()
+	if is_animated_look():
+		queue_redraw()
 
 
 func _draw() -> void:
 	var sx := squash.x * pulse
 	var sy := squash.y * pulse
 	var half := size * 0.42
+	if atlas != null and atlas.is_ready():
+		var k := size / atlas.size
+		var xf := Transform2D(0.0, Vector2(sx * k, sy * k), 0.0, Vector2(0, half * (1.0 - sy)))
+		if selected:
+			atlas.draw_selection(self, xf)
+		atlas.draw_piece(self, color_idx, special, xf, _t)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
+		return
 	draw_set_transform(Vector2(0, half * (1.0 - sy)), 0.0, Vector2(sx, sy))
 	if selected:
 		draw_circle(Vector2.ZERO, size * 0.52, Color(1, 1, 1, 0.35))

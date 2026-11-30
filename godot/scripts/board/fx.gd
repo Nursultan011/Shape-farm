@@ -1,7 +1,10 @@
 class_name Fx
 extends Node2D
 ## Лёгкая система эффектов поля: частицы, ударные волны, лучи, летящие ракеты/пропеллеры,
-## вспышки, плавающие очки и хвалебные надписи. Всё рисуется процедурно в одном _draw().
+## вспышки, плавающие очки и хвалебные надписи. Всё рисуется в одном _draw().
+## Частицы, вспышки, лучи и шлейфы — спрайты из одной запечённой текстуры (FxAtlas), поэтому
+## Godot батчит их в единицы draw call; летящие ракеты/пропеллеры — из атласа фигурок.
+## Без запекания (headless) — процедурный fallback. Тексты — в дочернем узле (обычное смешивание).
 
 const K_DOT := 0
 const K_STAR := 1
@@ -23,6 +26,10 @@ var _flashes: Array[Dictionary] = []
 var _time: float = 0.0
 var _font: Font
 var _bold: FontVariation
+var _text_layer: Node2D
+var _atlas: FxAtlas
+
+const MAX_PARTS := 320
 
 static var _shared_font: FontVariation
 
@@ -35,9 +42,25 @@ static func bold_font() -> Font:
 	return _shared_font
 
 
+func _init() -> void:
+	material = BakedTex.material()
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_text_layer = Node2D.new()
+	_text_layer.name = "Texts"
+	_text_layer.use_parent_material = false
+	_text_layer.material = CanvasItemMaterial.new()
+	_text_layer.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+	add_child(_text_layer)
+	_text_layer.draw.connect(_draw_texts)
+
+
 func _ready() -> void:
 	_bold = bold_font() as FontVariation
 	_font = _bold
+	set_process(false)
+
+
+func _wake() -> void:
 	set_process(true)
 
 
@@ -54,6 +77,14 @@ func clear_all() -> void:
 	_texts.clear()
 	_flashes.clear()
 	queue_redraw()
+	_text_layer.queue_redraw()
+
+
+func _add_part(d: Dictionary) -> void:
+	if _parts.size() >= MAX_PARTS:
+		_parts.remove_at(0)
+	_parts.append(d)
+	_wake()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -64,13 +95,13 @@ func burst(pos: Vector2, col: Color, count: int = 9, power: float = 1.0) -> void
 	for i in count:
 		var a := randf() * TAU
 		var v := Vector2.from_angle(a) * unit * randf_range(2.0, 5.5) * power
-		_parts.append({"p": pos + Vector2.from_angle(a) * unit * 0.15, "v": v + Vector2(0, -unit * 1.5),
+		_add_part({"p": pos + Vector2.from_angle(a) * unit * 0.15, "v": v + Vector2(0, -unit * 1.5),
 			"g": unit * 14.0, "life": 0.0, "max": randf_range(0.35, 0.6), "s": unit * randf_range(0.07, 0.13),
 			"c": col.lightened(randf_range(0.0, 0.35)), "k": K_SHARD if i % 3 != 0 else K_DOT,
 			"rot": randf() * TAU, "rv": randf_range(-12.0, 12.0), "drag": 2.2})
 	for i in maxi(2, count / 3):
 		var a2 := randf() * TAU
-		_parts.append({"p": pos, "v": Vector2.from_angle(a2) * unit * randf_range(1.5, 3.5) * power, "g": 0.0,
+		_add_part({"p": pos, "v": Vector2.from_angle(a2) * unit * randf_range(1.5, 3.5) * power, "g": 0.0,
 			"life": 0.0, "max": randf_range(0.3, 0.5), "s": unit * randf_range(0.10, 0.17), "c": Color.WHITE,
 			"k": K_STAR, "rot": 0.0, "rv": 0.0, "drag": 4.0})
 
@@ -78,7 +109,7 @@ func burst(pos: Vector2, col: Color, count: int = 9, power: float = 1.0) -> void
 func sparkles(pos: Vector2, count: int = 6, col: Color = Color.WHITE, spread: float = 0.5) -> void:
 	for i in count:
 		var a := randf() * TAU
-		_parts.append({"p": pos + Vector2.from_angle(a) * unit * randf_range(0.0, spread), "v": Vector2(0, -unit * randf_range(0.3, 1.2)),
+		_add_part({"p": pos + Vector2.from_angle(a) * unit * randf_range(0.0, spread), "v": Vector2(0, -unit * randf_range(0.3, 1.2)),
 			"g": 0.0, "life": 0.0, "max": randf_range(0.4, 0.8), "s": unit * randf_range(0.08, 0.16), "c": col,
 			"k": K_STAR, "rot": 0.0, "rv": 0.0, "drag": 1.0})
 
@@ -86,7 +117,7 @@ func sparkles(pos: Vector2, count: int = 6, col: Color = Color.WHITE, spread: fl
 func debris(pos: Vector2, kind: int, col: Color, count: int = 8) -> void:
 	for i in count:
 		var a := -PI * 0.5 + randf_range(-1.3, 1.3)
-		_parts.append({"p": pos + Vector2(randf_range(-0.3, 0.3), randf_range(-0.3, 0.3)) * unit,
+		_add_part({"p": pos + Vector2(randf_range(-0.3, 0.3), randf_range(-0.3, 0.3)) * unit,
 			"v": Vector2.from_angle(a) * unit * randf_range(2.0, 5.0), "g": unit * 16.0, "life": 0.0,
 			"max": randf_range(0.45, 0.75), "s": unit * randf_range(0.08, 0.16), "c": col.lightened(randf_range(-0.1, 0.3)),
 			"k": kind, "rot": randf() * TAU, "rv": randf_range(-10.0, 10.0), "drag": 1.5})
@@ -94,37 +125,45 @@ func debris(pos: Vector2, kind: int, col: Color, count: int = 8) -> void:
 
 func ring(pos: Vector2, radius: float, col: Color, dur: float = 0.4, width: float = 0.0) -> void:
 	_rings.append({"p": pos, "r": radius, "c": col, "life": 0.0, "max": dur, "w": width if width > 0.0 else unit * 0.22})
+	_wake()
 
 
 func flash(rect: Rect2, col: Color = Color(1, 1, 1, 0.6), dur: float = 0.25) -> void:
 	_flashes.append({"rect": rect, "c": col, "life": 0.0, "max": dur, "circle": false})
+	_wake()
 
 
 func glow(pos: Vector2, radius: float, col: Color = Color(1, 1, 1, 0.8), dur: float = 0.25) -> void:
 	_flashes.append({"p": pos, "r": radius, "c": col, "life": 0.0, "max": dur, "circle": true})
+	_wake()
 
 
 func beam(from: Vector2, to: Vector2, col: Color, dur: float = 0.35, delay: float = 0.0) -> void:
 	_beams.append({"a": from, "b": to, "c": col, "life": -delay, "max": dur})
+	_wake()
 
 
 ## Ракета летит из from в to за dur секунд, оставляя искрящийся след.
 func rocket(from: Vector2, to: Vector2, col_idx: int, dur: float, delay: float = 0.0) -> void:
 	_flyers.append({"kind": "rocket", "a": from, "b": to, "ci": col_idx, "life": -delay, "max": dur, "trail": 0.0})
+	_wake()
 
 
 ## Пропеллер летит дугой из from в to.
 func propeller(from: Vector2, to: Vector2, col_idx: int, dur: float, delay: float = 0.0) -> void:
 	_flyers.append({"kind": "propeller", "a": from, "b": to, "ci": col_idx, "life": -delay, "max": dur, "trail": 0.0})
+	_wake()
 
 
 ## Молот/грабли/вилы: инструмент бустера над клеткой.
 func tool_hit(kind: String, pos: Vector2, dur: float = 0.3) -> void:
 	_flyers.append({"kind": kind, "a": pos + Vector2(unit * 0.8, -unit * 1.4), "b": pos, "ci": 0, "life": 0.0, "max": dur, "trail": 0.0})
+	_wake()
 
 
 func score_text(pos: Vector2, text: String, col: Color, big: bool = false) -> void:
 	_texts.append({"p": pos, "t": text, "c": col, "life": 0.0, "max": 0.95, "kind": "score", "size": unit * (0.62 if big else 0.46)})
+	_wake()
 
 
 ## Крупная надпись по центру (похвала / «Урожай!»).
@@ -134,6 +173,7 @@ func praise(pos: Vector2, text: String, col: Color, dur: float = 1.15, size_mul:
 		if _texts[i]["kind"] == "praise":
 			_texts.remove_at(i)
 	_texts.append({"p": pos, "t": text, "c": col, "life": 0.0, "max": dur, "kind": "praise", "size": unit * 0.95 * size_mul})
+	_wake()
 	sparkles(pos, 14, Color("#fff6b0"), 2.6)
 
 
@@ -143,6 +183,7 @@ func praise(pos: Vector2, text: String, col: Color, dur: float = 1.15, size_mul:
 
 func _process(delta: float) -> void:
 	if is_idle():
+		set_process(false)
 		return
 	var dt := delta * speed
 	_time += dt
@@ -184,12 +225,13 @@ func _process(delta: float) -> void:
 			while float(f["trail"]) > 0.012:
 				f["trail"] = float(f["trail"]) - 0.012
 				var col: Color = Color("#ffd23f") if f["kind"] == "rocket" else Palette.piece_light(int(f["ci"]))
-				_parts.append({"p": pos + Vector2(randf_range(-0.08, 0.08), randf_range(-0.08, 0.08)) * unit,
+				_add_part({"p": pos + Vector2(randf_range(-0.08, 0.08), randf_range(-0.08, 0.08)) * unit,
 					"v": Vector2(randf_range(-0.5, 0.5), randf_range(-0.5, 0.5)) * unit, "g": 0.0, "life": 0.0,
 					"max": 0.35, "s": unit * randf_range(0.08, 0.15), "c": col if randf() < 0.6 else Color.WHITE,
 					"k": K_DOT if randf() < 0.7 else K_STAR, "rot": 0.0, "rv": 0.0, "drag": 3.0})
 		k -= 1
 	queue_redraw()
+	_text_layer.queue_redraw()
 
 
 func _flyer_pos(f: Dictionary) -> Vector2:
@@ -212,15 +254,25 @@ func _flyer_pos(f: Dictionary) -> Vector2:
 # ---------------------------------------------------------------------------------------------
 
 func _draw() -> void:
+	if _atlas == null or not _atlas.is_ready():
+		_atlas = FxAtlas.get_atlas()
+	var A := _atlas if _atlas != null and _atlas.is_ready() else null
 	for fl: Dictionary in _flashes:
 		var k := 1.0 - float(fl["life"]) / float(fl["max"])
 		var c: Color = fl["c"]
 		if fl["circle"]:
 			var r: float = float(fl["r"]) * (0.6 + 0.4 * (1.0 - k))
-			for n in 4:
-				draw_circle(fl["p"], r * (1.0 - n * 0.2), Color(c, c.a * k * 0.35))
+			if A != null:
+				A.glow(self, fl["p"], r, c, c.a * k * 0.35)
+			else:
+				for n in 4:
+					draw_circle(fl["p"], r * (1.0 - n * 0.2), Color(c, c.a * k * 0.35))
 		else:
+			if A != null:
+				draw_set_transform_matrix(Transform2D.IDENTITY)
 			draw_rect(fl["rect"], Color(c, c.a * k * k))
+	if A != null:
+		draw_set_transform_matrix(Transform2D.IDENTITY)
 	for rg: Dictionary in _rings:
 		var k2 := float(rg["life"]) / float(rg["max"])
 		var e := 1.0 - pow(1.0 - k2, 3.0)
@@ -240,28 +292,52 @@ func _draw() -> void:
 		var b: Vector2 = a.lerp(bm["b"], grow)
 		var fade := 1.0 - clampf((k3 - 0.5) / 0.5, 0.0, 1.0)
 		var c3: Color = bm["c"]
-		draw_line(a, b, Color(c3, 0.35 * fade), unit * 0.30, true)
-		draw_line(a, b, Color(c3, 0.9 * fade), unit * 0.13, true)
-		draw_line(a, b, Color(1, 1, 1, fade), unit * 0.05, true)
+		_line(A, a, b, Color(c3, 0.35 * fade), unit * 0.30)
+		_line(A, a, b, Color(c3, 0.9 * fade), unit * 0.13)
+		_line(A, a, b, Color(1, 1, 1, fade), unit * 0.05)
 		if grow >= 1.0:
-			draw_circle(b, unit * 0.2 * fade, Color(1, 1, 1, 0.8 * fade))
+			if A != null:
+				A.sprite(self, "dot", b, unit * 0.2 * fade / FxAtlas.R, 0.0, Color(1, 1, 1, 0.8 * fade))
+			else:
+				draw_circle(b, unit * 0.2 * fade, Color(1, 1, 1, 0.8 * fade))
 	for p: Dictionary in _parts:
-		_draw_particle(p)
+		_draw_particle(p, A)
 	for f: Dictionary in _flyers:
 		if float(f["life"]) < 0.0:
 			continue
-		_draw_flyer(f)
-	for tx: Dictionary in _texts:
-		_draw_text(tx)
+		_draw_flyer(f, A)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
-func _draw_particle(p: Dictionary) -> void:
+## Линия: растянутый спрайт-«брусок» (батчится) или процедурно.
+func _line(A: FxAtlas, a: Vector2, b: Vector2, c: Color, w: float) -> void:
+	if A != null:
+		A.bar(self, a, b, w, c)
+	else:
+		draw_line(a, b, c, w, true)
+
+
+func _draw_particle(p: Dictionary, A: FxAtlas) -> void:
 	var k := float(p["life"]) / float(p["max"])
 	var a := 1.0 - k * k
 	var c: Color = p["c"]
 	c.a *= a
 	var s: float = float(p["s"]) * (1.0 - k * 0.5)
 	var pos: Vector2 = p["p"]
+	if A != null:
+		var R := FxAtlas.R
+		match int(p["k"]):
+			K_DOT:
+				A.sprite(self, "dot", pos, s / R, 0.0, c)
+			K_STAR:
+				A.sprite(self, "star", pos, s * 1.4 / R, 0.0, c)
+			K_SHARD:
+				A.sprite(self, "shard", pos, s * 1.3 / R, float(p["rot"]), c)
+			K_STRAW:
+				A.sprite(self, "straw", pos, s / R, float(p["rot"]), c)
+			K_LEAF:
+				A.sprite(self, "leaf", pos, s / R, float(p["rot"]), c)
+		return
 	match int(p["k"]):
 		K_DOT:
 			draw_circle(pos, s, c)
@@ -269,32 +345,45 @@ func _draw_particle(p: Dictionary) -> void:
 			PieceArt.sparkle(self, pos, s * 1.4, c)
 		K_SHARD:
 			var rot: float = p["rot"]
-			var pts := PackedVector2Array([Vector2(-1, -0.6), Vector2(1, -0.3), Vector2(0.3, 0.8)])
 			var xf := Transform2D(rot, Vector2(s, s) * 1.3, 0.0, pos)
-			draw_colored_polygon(xf * pts, c)
+			draw_colored_polygon(xf * PackedVector2Array(FxAtlas.SHARD), c)
 		K_STRAW:
 			var dir := Vector2.from_angle(float(p["rot"]))
 			draw_line(pos - dir * s * 1.4, pos + dir * s * 1.4, c, s * 0.45, true)
 		K_LEAF:
 			var xf2 := Transform2D(float(p["rot"]), Vector2(s * 0.55, s), 0.0, pos)
-			draw_colored_polygon(xf2 * PackedVector2Array([Vector2(0, -1), Vector2(0.8, 0), Vector2(0, 1), Vector2(-0.8, 0)]), c)
+			draw_colored_polygon(xf2 * PackedVector2Array(FxAtlas.LEAF), c)
 
 
-func _draw_flyer(f: Dictionary) -> void:
+func _draw_flyer(f: Dictionary, A: FxAtlas) -> void:
 	var pos := _flyer_pos(f)
 	var kind := String(f["kind"])
 	var dir: Vector2 = ((f["b"] as Vector2) - (f["a"] as Vector2)).normalized()
+	var pa := PieceAtlas.last
+	if pa != null and not pa.is_ready():
+		pa = null
 	match kind:
 		"rocket":
 			# огненный шлейф + сама ракета
 			var tail := pos - dir * unit * 0.6
-			draw_line(tail, pos, Color(1.0, 0.55, 0.1, 0.55), unit * 0.32, true)
-			draw_line(tail.lerp(pos, 0.4), pos, Color(1.0, 0.95, 0.5, 0.9), unit * 0.14, true)
-			PieceArt.draw_rocket(self, int(f["ci"]), pos, unit * 0.82, absf(dir.y) > absf(dir.x), _time * 3.0)
+			_line(A, tail, pos, Color(1.0, 0.55, 0.1, 0.55), unit * 0.32)
+			_line(A, tail.lerp(pos, 0.4), pos, Color(1.0, 0.95, 0.5, 0.9), unit * 0.14)
+			var vert := absf(dir.y) > absf(dir.x)
+			if pa != null:
+				var k := unit * 0.82 / pa.size
+				pa.draw_piece(self, int(f["ci"]), PieceArt.SP_ROCKET_V if vert else PieceArt.SP_ROCKET_H, Transform2D(0.0, Vector2(k, k), 0.0, pos), _time * 3.0)
+			else:
+				draw_set_transform_matrix(Transform2D.IDENTITY)
+				PieceArt.draw_rocket(self, int(f["ci"]), pos, unit * 0.82, vert, _time * 3.0)
 		"propeller":
 			var k := clampf(float(f["life"]) / float(f["max"]), 0.0, 1.0)
 			var sc := 1.0 + 0.35 * sin(k * PI)
-			PieceArt.draw_propeller(self, int(f["ci"]), pos, unit * 0.85 * sc, _time * 3.0)
+			if pa != null:
+				var k2 := unit * 0.85 * sc / pa.size
+				pa.draw_piece(self, int(f["ci"]), PieceArt.SP_PROPELLER, Transform2D(0.0, Vector2(k2, k2), 0.0, pos), _time * 3.0)
+			else:
+				draw_set_transform_matrix(Transform2D.IDENTITY)
+				PieceArt.draw_propeller(self, int(f["ci"]), pos, unit * 0.85 * sc, _time * 3.0)
 		"hammer", "rake", "pitchfork":
 			var k2 := clampf(float(f["life"]) / float(f["max"]), 0.0, 1.0)
 			_draw_tool(kind, pos, lerpf(-0.9, 0.25, ease(k2, 2.4)))
@@ -331,7 +420,13 @@ func _draw_tool(kind: String, pos: Vector2, rot: float) -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+func _draw_texts() -> void:
+	for tx: Dictionary in _texts:
+		_draw_text(tx)
+
+
 func _draw_text(tx: Dictionary) -> void:
+	var ci := _text_layer
 	var life: float = tx["life"]
 	var mx: float = tx["max"]
 	var k := life / mx
@@ -361,19 +456,19 @@ func _draw_text(tx: Dictionary) -> void:
 		return
 	var w := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
 	var asc := _font.get_ascent(fsize)
-	draw_set_transform(pos, rot, Vector2(scale, scale))
+	ci.draw_set_transform(pos, rot, Vector2(scale, scale))
 	var origin := Vector2(-w * 0.5, asc * 0.35)
 	var outer := Color("#2b1450", alpha)
 	if tx["kind"] == "praise":
 		var o := maxi(4, fsize / 5)
-		draw_string_outline(_font, origin + Vector2(0, fsize * 0.08), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o * 2 + 4, Color(0.1, 0.0, 0.2, 0.35 * alpha))
-		draw_string_outline(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o * 2, outer)
-		draw_string_outline(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o, Color(col.darkened(0.15), alpha))
-		draw_string(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color("#fffbe6", alpha))
+		ci.draw_string_outline(_font, origin + Vector2(0, fsize * 0.08), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o * 2 + 4, Color(0.1, 0.0, 0.2, 0.35 * alpha))
+		ci.draw_string_outline(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o * 2, outer)
+		ci.draw_string_outline(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o, Color(col.darkened(0.15), alpha))
+		ci.draw_string(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color("#fffbe6", alpha))
 		# блик верхней половины
-		draw_string(_font, origin + Vector2(0, -fsize * 0.04), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(1, 1, 1, 0.35 * alpha))
+		ci.draw_string(_font, origin + Vector2(0, -fsize * 0.04), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(1, 1, 1, 0.35 * alpha))
 	else:
 		var o2 := maxi(3, fsize / 6)
-		draw_string_outline(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o2 * 2, outer)
-		draw_string(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(col.lightened(0.2), alpha))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		ci.draw_string_outline(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o2 * 2, outer)
+		ci.draw_string(_font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(col.lightened(0.2), alpha))
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

@@ -46,6 +46,14 @@ static func confetti(parent: Node, area: Rect2, count: int = 70) -> UiFx:
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.full_rect(self)
+	material = Baked.material()
+
+
+## Белая 4-лучевая звёздочка радиуса 16 (тонируется цветом частицы) — одна текстура на все искры,
+## прямоугольники текстур батчатся в один draw call вместо полигона на каждую искру.
+static func _spark_tex(user: CanvasItem) -> Texture2D:
+	return Baked.tex("uifx_spark", Vector2(34, 34), func(ci: CanvasItem) -> void:
+		ci.draw_colored_polygon(Icons.star_pts(Vector2(17, 17), 16.0, 16.0 * 0.42, 4, 0.0), Color.WHITE), user)
 
 
 func _process(delta: float) -> void:
@@ -83,4 +91,11 @@ func _draw() -> void:
 			draw_rect(Rect2(-r, -r * 0.6, r * 2.0, r * 1.2), c)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		else:
-			draw_colored_polygon(Icons.star_pts(pos, r, r * 0.42, 4, float(p["rot"])), c)
+			var t := _spark_tex(self)
+			if t != null:
+				var k := r / 16.0
+				draw_set_transform(pos, float(p["rot"]), Vector2(k, k))
+				draw_texture_rect(t, Rect2(-17, -17, 34, 34), false, c)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			else:
+				draw_colored_polygon(Icons.star_pts(pos, r, r * 0.42, 4, float(p["rot"])), c)

@@ -32,6 +32,8 @@ func setup(text_value: String, key: String = "green", font_size: int = 34, icon_
 		label_node = UiKit.label(text_value, font_size)
 		_content.add_child(label_node)
 	_base_min = min_size
+	material = Baked.material()
+	Baked.watch(self)
 	_update_min()
 	_apply_styles()
 	resized.connect(_on_resized)
@@ -55,18 +57,29 @@ func _update_min() -> void:
 
 
 func set_color(key: String) -> void:
+	if key == color_key and has_theme_stylebox_override("normal"):
+		return
 	color_key = key
 	_apply_styles()
 
 
 func set_badge(t: String, c: Color = Color("#ff3b5c")) -> void:
+	if t == badge_text and c == badge_color:
+		return
 	badge_text = t
 	badge_color = c
 	queue_redraw()
 
 
-func _apply_styles() -> void:
-	var cols: Array = UiKit.BTN_COLORS.get(color_key, UiKit.BTN_COLORS["green"])
+## Стили кнопок одного цвета общие (создание StyleBoxFlat × 6 на каждую кнопку заметно
+## удорожало открытие попапов со списками).
+static var _styles: Dictionary = {}
+
+
+static func _styles_for(key: String) -> Array:
+	if _styles.has(key):
+		return _styles[key]
+	var cols: Array = UiKit.BTN_COLORS.get(key, UiKit.BTN_COLORS["green"])
 	var base: Color = cols[0]
 	var dark: Color = cols[1]
 	var radius := 30
@@ -81,12 +94,19 @@ func _apply_styles() -> void:
 	pressed_sb.expand_margin_top = -6
 	pressed_sb.bg_color = base.darkened(0.05)
 	var disabled := UiKit.box(Color("#c9c3d6"), radius, 9, Color("#8f88a3"), 4)
-	add_theme_stylebox_override("normal", normal)
-	add_theme_stylebox_override("hover", hover)
-	add_theme_stylebox_override("pressed", pressed_sb)
-	add_theme_stylebox_override("hover_pressed", pressed_sb)
-	add_theme_stylebox_override("disabled", disabled)
-	add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var st := [normal, hover, pressed_sb, disabled, StyleBoxEmpty.new()]
+	_styles[key] = st
+	return st
+
+
+func _apply_styles() -> void:
+	var st := _styles_for(color_key)
+	add_theme_stylebox_override("normal", st[0])
+	add_theme_stylebox_override("hover", st[1])
+	add_theme_stylebox_override("pressed", st[2])
+	add_theme_stylebox_override("hover_pressed", st[2])
+	add_theme_stylebox_override("disabled", st[3])
+	add_theme_stylebox_override("focus", st[4])
 	queue_redraw()
 
 
@@ -127,12 +147,20 @@ func _draw() -> void:
 		r.position.y += 5
 	UiKit.draw_round_rect(self, r, minf(22.0, r.size.y * 0.5), Color(1, 1, 1, 0.28 if not disabled else 0.18))
 	if badge_text != "":
+		# бейдж (кружки + число) запекается в текстуру: 1 draw call вместо 4–5
 		var c := Vector2(size.x - 8, 8)
-		var rad := 19.0
-		draw_circle(c + Vector2(0, 2), rad, Color(0.2, 0.05, 0.2, 0.35))
-		draw_circle(c, rad, Color.WHITE)
-		draw_circle(c, rad - 3.5, badge_color)
-		var f := UiKit.font(900)
-		var fs := 22
-		var ts := f.get_string_size(badge_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-		draw_string(f, c + Vector2(-ts.x * 0.5, fs * 0.36), badge_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		var bt := badge_text
+		var bc := badge_color
+		Baked.draw_baked(self, "btn_badge:%s:%s" % [bt, bc.to_html()], Rect2(c - Vector2(22, 22), Vector2(44, 46)), func(ci: CanvasItem) -> void:
+			_draw_badge(ci, Vector2(22, 22), bt, bc))
+
+
+static func _draw_badge(ci: CanvasItem, c: Vector2, t: String, col: Color) -> void:
+	var rad := 19.0
+	ci.draw_circle(c + Vector2(0, 2), rad, Color(0.2, 0.05, 0.2, 0.35))
+	ci.draw_circle(c, rad, Color.WHITE)
+	ci.draw_circle(c, rad - 3.5, col)
+	var f := UiKit.font(900)
+	var fs := 22
+	var ts := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	ci.draw_string(f, c + Vector2(-ts.x * 0.5, fs * 0.36), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)

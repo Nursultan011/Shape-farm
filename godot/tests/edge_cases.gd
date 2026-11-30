@@ -257,8 +257,10 @@ func _run() -> void:
 	main.start_level(13, [])
 	main.level_screen.show_tutorial("ice")
 	var tut: TutorialOverlay = main.level_screen.tutorial
-	await _frames(1)
+	# Проверяем сразу после появления (до любого кадра): раньше здесь ждали кадр, и если этот
+	# кадр (первый после start_level) длился > 300 мс, таймер успевал сработать — ложный FAIL.
 	check(tut.mouse_filter == Control.MOUSE_FILTER_IGNORE, "первые 300 мс оверлей пропускает ввод")
+	await _frames(1)
 	await get_tree().create_timer(0.4).timeout
 	check(tut.mouse_filter == Control.MOUSE_FILTER_STOP, "потом оверлей модальный")
 

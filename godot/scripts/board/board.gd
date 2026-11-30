@@ -96,6 +96,19 @@ var _land_sfx_t: float = 0.0
 var _fit_rect: Rect2 = Rect2()
 var _has_fit: bool = false
 
+# Запечённая графика (null → процедурная отрисовка, например headless).
+var _atlas: PieceAtlas
+var _base: BakedTex                 ## тень, рамки, шахматка
+var _base_key: String = ""
+var _base_margin: float = 0.0
+var _layer_pages: Array = []        ## [BakedTex] — все состояния травы/сена/льда каждой клетки
+var _layer_regions: Dictionary = {} ## "g|h|i:c:r:hp" -> [page, Rect2(px)]
+var _layer_key: String = ""
+var _layer_pad: float = 0.0
+var _veil: BakedTex                 ## режим бустера: вуаль
+var _edge: BakedTex                 ## режим бустера: контур поля
+var _overlay_key: String = ""
+
 
 func _init() -> void:
 	_root = Node2D.new()
@@ -120,6 +133,25 @@ func _init() -> void:
 	_fx = Fx.new()
 	_fx.name = "Fx"
 	_root.add_child(_fx)
+	# запечённые текстуры — premultiplied alpha; процедурный fallback через этот материал тоже верен
+	var mat := BakedTex.material()
+	_back.material = mat
+	_over.material = mat
+
+
+func _ready() -> void:
+	var ac := get_node_or_null("/root/ArtCache")
+	if ac != null and ac.has_signal("density_changed"):
+		ac.connect("density_changed", _on_density_changed)
+
+
+func _on_density_changed() -> void:
+	PieceAtlas.clear_cache()
+	_base_key = ""
+	_layer_key = ""
+	_overlay_key = ""
+	if cols > 0:
+		_layout_cells()
 
 
 # =============================================================================================
@@ -156,9 +188,12 @@ func start_level(p_level: Dictionary, pre_boosters: Array = []) -> void:
 			(_v_hay[c] as Array).append(0)
 			(_v_ice[c] as Array).append(0)
 			(_v_grass[c] as Array).append(0)
+	_sync_layers_from_logic()
+	_base_key = ""
+	_layer_key = ""
+	_overlay_key = ""
 	if _has_fit:
 		_layout_cells()
-	_sync_layers_from_logic()
 	var appear_max := 0.0
 	for c in cols:
 		for r in rows:
@@ -301,13 +336,16 @@ func _layout_cells() -> void:
 		cell_size = floorf(minf(_fit_rect.size.x / (float(cols) + pad), _fit_rect.size.y / (float(rows) + pad)))
 		cell_size = maxf(8.0, cell_size)
 		var sz := Vector2(cols, rows) * cell_size
-		position = _fit_rect.position + (_fit_rect.size - sz) * 0.5
+		# целые координаты: запечённые спрайты ложатся на пиксельную сетку
+		position = (_fit_rect.position + (_fit_rect.size - sz) * 0.5).round()
 	_fx.unit = cell_size
+	_bake_art()
 	for c in _grid.size():
 		for r in (_grid[c] as Array).size():
 			var p: Piece = _grid[c][r]
 			if p != null:
 				p.size = cell_size * PIECE_SCALE
+				p.atlas = _atlas
 				p.position = _cell_center(Vector2i(c, r))
 				p.queue_redraw()
 	_redraw_layers()
@@ -337,6 +375,189 @@ func _redraw_layers() -> void:
 	_back.queue_redraw()
 	_mask.queue_redraw()
 	_over.queue_redraw()
+
+
+# =============================================================================================
+# Запекание статичной графики (ArtCache): атлас фигурок, подложка поля, слои клеток, вуаль бустера
+# =============================================================================================
+
+const LAYER_PAGE_PX := 2048.0
+
+
+func _bake_art() -> void:
+	if logic == null or not BakedTex.enabled():
+		return
+	var a := PieceAtlas.make(cell_size * PIECE_SCALE, cell_size)
+	if a != _atlas:
+		_atlas = a
+		if a != null and not a.baked.is_final:
+			a.baked.ready.connect(_on_art_ready, CONNECT_ONE_SHOT)
+	var mask := PackedByteArray()
+	mask.resize(cols * rows)
+	for c in cols:
+		for r in rows:
+			mask[c * rows + r] = 1 if logic.in_board(c, r) else 0
+	var layout_id := "%dx%d:%d:%d" % [cols, rows, hash(mask), int(cell_size)]
+	# подложка: тень, рамки, шахматка
+	if _base_key != layout_id:
+		_base_key = layout_id
+		_base_margin = ceilf(cell_size * 0.3)
+		var m := _base_margin
+		var cmds := _base_commands()
+		_base = BakedTex.make("bbase:" + layout_id, board_size() + Vector2(m, m) * 2.0, func(ci: CanvasItem, px: float) -> void:
+			ci.draw_set_transform(Vector2(m, m) * px, 0.0, Vector2(px, px))
+			for cmd: Array in cmds:
+				if cmd[0] == 0:
+					ci.draw_colored_polygon(cmd[1], cmd[2])
+				else:
+					ci.draw_rect(cmd[1], cmd[2]))
+		_watch(_base)
+	# вуаль/контур режима бустера
+	if _overlay_key != layout_id:
+		_overlay_key = layout_id
+		var veil_rects: Array[Rect2] = []
+		var edges: Array = []
+		var w := maxf(3.0, cell_size * 0.07)
+		for c in cols:
+			for r in rows:
+				if not logic.in_board(c, r):
+					continue
+				var cr := _cell_rect(Vector2i(c, r))
+				veil_rects.append(cr)
+				if not _inb(c - 1, r):
+					edges.append([cr.position, Vector2(cr.position.x, cr.end.y)])
+				if not _inb(c + 1, r):
+					edges.append([Vector2(cr.end.x, cr.position.y), cr.end])
+				if not _inb(c, r - 1):
+					edges.append([cr.position, Vector2(cr.end.x, cr.position.y)])
+				if not _inb(c, r + 1):
+					edges.append([Vector2(cr.position.x, cr.end.y), cr.end])
+		var e := ceilf(w)
+		var bs := board_size() + Vector2(e, e) * 2.0
+		_veil = BakedTex.make("bveil:" + layout_id, bs, func(ci: CanvasItem, px: float) -> void:
+			ci.draw_set_transform(Vector2(e, e) * px, 0.0, Vector2(px, px))
+			for rr: Rect2 in veil_rects:
+				ci.draw_rect(rr, Color.WHITE))
+		_edge = BakedTex.make("bedge:" + layout_id, bs, func(ci: CanvasItem, px: float) -> void:
+			ci.draw_set_transform(Vector2(e, e) * px, 0.0, Vector2(px, px))
+			for L: Array in edges:
+				ci.draw_line(L[0], L[1], Color.WHITE, w))
+		_watch(_veil)
+		_watch(_edge)
+	_bake_layers(layout_id)
+
+
+## Команды отрисовки подложки (как в процедурном _draw_back), посчитанные заранее.
+func _base_commands() -> Array:
+	var s := cell_size
+	var cmds: Array = []
+	var cells: Array[Vector2i] = []
+	for c in cols:
+		for r in rows:
+			if logic.in_board(c, r):
+				cells.append(Vector2i(c, r))
+	for cell in cells:
+		cmds.append([0, _exposed_rect(cell, s * 0.14, Vector2(0, s * 0.10)), Color(0.15, 0.03, 0.3, 0.16)])
+	for cell in cells:
+		cmds.append([0, _cell_poly(cell, s * 0.13, s * 0.32), Color("#fffaf0")])
+	for cell in cells:
+		cmds.append([0, _cell_poly(cell, s * 0.075, s * 0.26), Color("#7a4fd0")])
+	for cell in cells:
+		cmds.append([0, _cell_poly(cell, s * 0.045, s * 0.22), Color("#5a34a8")])
+	for cell in cells:
+		var col := Color("#fff6de") if (cell.x + cell.y) % 2 == 0 else Color("#ffe6b5")
+		cmds.append([0, _cell_poly(cell, 0.0, s * 0.18), col])
+	for cell in cells:
+		if not _inb(cell.x, cell.y - 1):
+			var rr := _cell_rect(cell)
+			cmds.append([1, Rect2(rr.position + Vector2(s * 0.1, 0), Vector2(rr.size.x - s * 0.2, s * 0.06)), Color(0.35, 0.15, 0.5, 0.12)])
+	return cmds
+
+
+## Все состояния (hp от текущего до 1) травы/сена/льда каждой клетки — в атлас(ы) один раз за уровень.
+## Урон слою потом = просто другой регион текстуры, без перезапекания.
+func _bake_layers(layout_id: String) -> void:
+	var entries: Array = []   # [kind, cell, hp]
+	var sig := PackedInt32Array()
+	for c in cols:
+		for r in rows:
+			var g: int = _v_grass[c][r]
+			var h: int = _v_hay[c][r]
+			var ic: int = _v_ice[c][r]
+			sig.append_array([g, h, ic])
+			for k in range(g, 0, -1):
+				entries.append(["g", Vector2i(c, r), k])
+			for k in range(h, 0, -1):
+				entries.append(["h", Vector2i(c, r), k])
+			for k in range(ic, 0, -1):
+				entries.append(["i", Vector2i(c, r), k])
+	var key := "blay:%s:%d" % [layout_id, hash(sig)]
+	if key == _layer_key:
+		return
+	_layer_key = key
+	_layer_pages.clear()
+	_layer_regions.clear()
+	if entries.is_empty():
+		return
+	var px := BakedTex.density()
+	_layer_pad = ceilf(cell_size * 0.12)
+	var pad := _layer_pad
+	var spx := (cell_size + pad * 2.0) * px
+	var stride := ceilf(spx) + 2.0
+	var per_row := maxi(1, int(floorf(LAYER_PAGE_PX / stride)))
+	var per_page := per_row * per_row
+	var page := 0
+	var i0 := 0
+	while i0 < entries.size():
+		var chunk := entries.slice(i0, i0 + per_page)
+		var n := chunk.size()
+		var pr := mini(per_row, ceili(sqrt(float(n))))
+		var rws := ceili(float(n) / float(pr))
+		var jobs: Array = []
+		for j in n:
+			var e: Array = chunk[j]
+			var cell: Vector2i = e[1]
+			var o := Vector2(float(j % pr) * stride + 1.0, float(j / pr) * stride + 1.0)
+			_layer_regions["%s:%d:%d:%d" % [e[0], cell.x, cell.y, e[2]]] = [page, Rect2(o, Vector2(spx, spx))]
+			jobs.append([e[0], e[2], _cell_rect(cell), o])
+		var bt := BakedTex.make("%s:p%d" % [key, page], Vector2(pr, rws) * stride / px, func(ci: CanvasItem, dpx: float) -> void:
+			for jb: Array in jobs:
+				var rect: Rect2 = jb[2]
+				ci.draw_set_transform((jb[3] as Vector2) - (rect.position - Vector2(pad, pad)) * dpx, 0.0, Vector2(dpx, dpx))
+				var kind := String(jb[0])
+				if kind == "g":
+					PieceArt.draw_grass(ci, jb[1], rect)
+				elif kind == "h":
+					PieceArt.draw_hay(ci, jb[1], rect)
+				else:
+					PieceArt.draw_ice(ci, jb[1], rect))
+		_layer_pages.append(bt)
+		_watch(bt)
+		i0 += per_page
+		page += 1
+
+
+func _watch(bt: BakedTex) -> void:
+	if bt != null and not bt.is_final:
+		bt.ready.connect(_redraw_layers, CONNECT_ONE_SHOT)
+
+
+func _on_art_ready() -> void:
+	for p in _pieces.get_children():
+		(p as CanvasItem).queue_redraw()
+	_fx.queue_redraw()
+
+
+## Нарисовать запечённое состояние слоя клетки; false — нет в атласе (рисовать процедурно).
+func _blit_layer(ci: CanvasItem, kind: String, cell: Vector2i, hp: int) -> bool:
+	var reg: Array = _layer_regions.get("%s:%d:%d:%d" % [kind, cell.x, cell.y, hp], [])
+	if reg.is_empty():
+		return false
+	var bt: BakedTex = _layer_pages[reg[0]]
+	if bt == null or bt.tex == null:
+		return false
+	ci.draw_texture_rect_region(bt.tex, _cell_rect(cell).grow(_layer_pad), reg[1])
+	return true
 
 
 func _sync_layers_from_logic() -> void:
@@ -383,6 +604,20 @@ func _exposed_rect(cell: Vector2i, grow: float, off: Vector2) -> PackedVector2Ar
 
 func _draw_back() -> void:
 	if logic == null:
+		return
+	if _base != null and _base.tex != null and _base_key != "":
+		var m := _base_margin
+		_back.draw_texture_rect(_base.tex, Rect2(-Vector2(m, m), board_size() + Vector2(m, m) * 2.0), false)
+		for c in cols:
+			for r in rows:
+				var g: int = _v_grass[c][r]
+				if g > 0 and not _blit_layer(_back, "g", Vector2i(c, r), g):
+					PieceArt.draw_grass(_back, g, _cell_rect(Vector2i(c, r)))
+		for c in cols:
+			for r in rows:
+				var h: int = _v_hay[c][r]
+				if h > 0 and not _blit_layer(_back, "h", Vector2i(c, r), h):
+					PieceArt.draw_hay(_back, h, _cell_rect(Vector2i(c, r)))
 		return
 	var s := cell_size
 	var cells: Array[Vector2i] = []
@@ -436,13 +671,20 @@ func _draw_over() -> void:
 	for c in cols:
 		for r in rows:
 			var hp: int = _v_ice[c][r]
-			if hp > 0:
+			if hp > 0 and not _blit_layer(_over, "i", Vector2i(c, r), hp):
 				PieceArt.draw_ice(_over, hp, _cell_rect(Vector2i(c, r)))
-	if _booster != "":
-		var pulse := 0.5 + 0.5 * sin(_time * 6.0)
-		# подсветка всего поля: лёгкая вуаль + пульсирующий золотой контур
-		var edge_col := Color(1.0, 0.85, 0.25, 0.55 + 0.45 * pulse)
-		var w := maxf(3.0, cell_size * 0.07)
+	if _booster == "":
+		return
+	var pulse := 0.5 + 0.5 * sin(_time * 6.0)
+	# подсветка всего поля: лёгкая вуаль + пульсирующий золотой контур
+	var edge_col := Color(1.0, 0.85, 0.25, 0.55 + 0.45 * pulse)
+	var w := maxf(3.0, cell_size * 0.07)
+	if _veil != null and _veil.tex != null and _edge != null and _edge.tex != null and _overlay_key != "":
+		var e := ceilf(w)
+		var rr := Rect2(-Vector2(e, e), board_size() + Vector2(e, e) * 2.0)
+		_over.draw_texture_rect(_veil.tex, rr, false, Color(1, 1, 1, 0.08 + 0.06 * pulse))
+		_over.draw_texture_rect(_edge.tex, rr, false, edge_col)
+	else:
 		for c in cols:
 			for r in rows:
 				if not logic.in_board(c, r):
@@ -457,27 +699,29 @@ func _draw_over() -> void:
 					_over.draw_line(cr.position, Vector2(cr.end.x, cr.position.y), edge_col, w)
 				if not _inb(c, r + 1):
 					_over.draw_line(Vector2(cr.position.x, cr.end.y), cr.end, edge_col, w)
-		if _hover.x >= 0:
-			var targets: Array[Vector2i] = []
-			match _booster:
-				"hammer":
-					targets.append(_hover)
-				"rake":
-					for c in cols:
-						if logic.in_board(c, _hover.y):
-							targets.append(Vector2i(c, _hover.y))
-				"pitchfork":
-					for r in rows:
-						if logic.in_board(_hover.x, r):
-							targets.append(Vector2i(_hover.x, r))
-			for t in targets:
-				var rect := _cell_rect(t).grow(-cell_size * 0.03)
-				_over.draw_rect(rect, Color(1.0, 0.95, 0.5, 0.25 + 0.15 * pulse))
-				_over.draw_rect(rect, Color("#ffd23f"), false, maxf(2.0, cell_size * 0.05))
+	if _hover.x >= 0:
+		var targets: Array[Vector2i] = []
+		match _booster:
+			"hammer":
+				targets.append(_hover)
+			"rake":
+				for c in cols:
+					if logic.in_board(c, _hover.y):
+						targets.append(Vector2i(c, _hover.y))
+			"pitchfork":
+				for r in rows:
+					if logic.in_board(_hover.x, r):
+						targets.append(Vector2i(_hover.x, r))
+		for t in targets:
+			var rect := _cell_rect(t).grow(-cell_size * 0.03)
+			_over.draw_rect(rect, Color(1.0, 0.95, 0.5, 0.25 + 0.15 * pulse))
+			_over.draw_rect(rect, Color("#ffd23f"), false, maxf(2.0, cell_size * 0.05))
 
 
 func _make_piece(cell: Vector2i, col: int, sp: int) -> Piece:
 	var p := Piece.new()
+	p.atlas = _atlas
+	p.material = BakedTex.material()
 	p.setup(col, sp, cell, cell_size * PIECE_SCALE)
 	p.speed = _spd()
 	p.position = _cell_center(cell)

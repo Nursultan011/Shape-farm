@@ -12,36 +12,140 @@ static func draw(ci: CanvasItem, index: int, stage: int, center: Vector2, size: 
 	var u := size / 100.0
 	var xf := Transform2D(0.0, Vector2(u, u), 0.0, center)
 	ci.draw_set_transform_matrix(xf)
-	# Земля-островок
-	ci.draw_colored_polygon(Icons.ellipse_pts(Vector2(0, 46), 56, 10), Color(0.12, 0.35, 0.1, 0.25))
-	ci.draw_colored_polygon(Icons.ellipse_pts(Vector2(0, 43), 52, 9), Color("#7fe06a") if stage > 0 else Color("#d8c08a"))
+	draw_ground(ci, stage)
 	if stage <= 0:
 		_ghost(ci, index)
 		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	if stage >= 3:
-		for i in 10:
-			var a := TAU * i / 10.0 + time * 0.3
-			var tip := Vector2(cos(a), sin(a)) * 70 + Vector2(0, -4)
-			ci.draw_colored_polygon(PackedVector2Array([Vector2(0, -4) + Vector2(cos(a + 0.12), sin(a + 0.12)) * 10, tip, Vector2(0, -4) + Vector2(cos(a - 0.12), sin(a - 0.12)) * 10]), Color(1, 0.95, 0.6, 0.28))
+		draw_rays(ci, time * 0.3, Vector2(0, -4))
+	draw_body(ci, index, stage)
+	if has_blades(index):
+		draw_blades(ci, index, time, blades_hub(index))
+	draw_top(ci, index, stage)
+	draw_anim(ci, index, stage, time)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+# ---------------------------------------------------------------------
+# Слои (для запекания: статичные слои — текстуры, вращение/полёт — transform узлов).
+# Все функции рисуют в единицах «квадрата -50..50» относительно текущего transform.
+# Порядок: ground → rays → body → blades → top → anim.
+# ---------------------------------------------------------------------
+
+## Земля-островок (и силуэт для стадии 0 — в draw_body).
+static func draw_ground(ci: CanvasItem, stage: int) -> void:
+	ci.draw_colored_polygon(Icons.ellipse_pts(Vector2(0, 46), 56, 10), Color(0.12, 0.35, 0.1, 0.25))
+	ci.draw_colored_polygon(Icons.ellipse_pts(Vector2(0, 43), 52, 9), Color("#7fe06a") if stage > 0 else Color("#d8c08a"))
+
+
+## Сияние (стадия 3): лучи вокруг center, поворот angle.
+static func draw_rays(ci: CanvasItem, angle: float, center: Vector2) -> void:
+	for i in 10:
+		var a := TAU * i / 10.0 + angle
+		var tip := Vector2(cos(a), sin(a)) * 70 + center
+		ci.draw_colored_polygon(PackedVector2Array([center + Vector2(cos(a + 0.12), sin(a + 0.12)) * 10, tip, center + Vector2(cos(a - 0.12), sin(a - 0.12)) * 10]), Color(1, 0.95, 0.6, 0.28))
+
+
+static func has_blades(index: int) -> bool:
+	return index % 8 == 2 or index % 8 == 6
+
+
+static func blades_hub(index: int) -> Vector2:
+	return Vector2(0, -18) if index % 8 == 2 else Vector2(0, -22)
+
+
+## Есть ли у постройки анимация, кроме лопастей/лучей (пчёлы, брызги фонтана).
+static func has_anim(index: int, stage: int) -> bool:
+	return stage > 0 and (index % 8 == 4 or index % 8 == 7)
+
+
+## Статичное тело постройки (забор, здание; стадия 0 — силуэт-стройплощадка).
+static func draw_body(ci: CanvasItem, index: int, stage: int) -> void:
+	if stage <= 0:
+		_ghost(ci, index)
+		return
 	if stage >= 2:
 		_fence(ci)
 	match index % 8:
 		0: _barn(ci, stage)
 		1: _coop(ci, stage)
-		2: _mill(ci, stage, time)
+		2: _mill_body(ci)
 		3: _greenhouse(ci, stage)
-		4: _apiary(ci, stage, time)
+		4: _apiary(ci, stage)
 		5: _dairy(ci, stage)
-		6: _windmill(ci, stage, time)
-		7: _fountain(ci, stage, time)
+		6: _windmill_body(ci)
+		7: _fountain(ci, stage)
+
+
+## Лопасти мельниц вокруг hub (time — угол как в анимации).
+static func draw_blades(ci: CanvasItem, index: int, time: float, hub: Vector2) -> void:
+	if index % 8 == 2:
+		var a0 := time * 0.8
+		for i in 4:
+			var a := a0 + TAU * i / 4.0
+			var dir := Vector2(cos(a), sin(a))
+			var nrm := Vector2(-dir.y, dir.x)
+			var pts := PackedVector2Array([hub + nrm * 2, hub + dir * 40 + nrm * 2, hub + dir * 40 + nrm * 12, hub + dir * 10 + nrm * 12])
+			Icons.shape(ci, pts, Color("#fff7e8"), OL, 2.5)
+	elif index % 8 == 6:
+		var a0 := time * 1.6
+		for i in 3:
+			var a := a0 + TAU * i / 3.0
+			var dir := Vector2(cos(a), sin(a))
+			var nrm := Vector2(-dir.y, dir.x)
+			Icons.shape(ci, PackedVector2Array([hub + nrm * 3, hub + dir * 44, hub - nrm * 5 + dir * 12]), Color("#e8f4ff"), OL, 2.5)
+
+
+## Статичный верхний слой: оси мельниц, детали, цветы, флажок, искорки.
+static func draw_top(ci: CanvasItem, index: int, stage: int) -> void:
+	if stage <= 0:
+		return
+	if index % 8 == 2:
+		Icons.circle(ci, Vector2(0, -18), 5, Color("#ffd23f"), OL, 2.5)
+	elif index % 8 == 6:
+		Icons.circle(ci, Vector2(0, -22), 5, Color("#3fa9ff"), OL, 2.5)
+		if stage >= 2:
+			Icons.rrect(ci, Rect2(-34, 28, 22, 12), 2, Color("#3d8bff"), OL, 2)
+			ci.draw_line(Vector2(-34, 34), Vector2(-12, 34), Color("#9cc6ff"), 1.5)
+			Icons.rrect(ci, Rect2(14, 28, 22, 12), 2, Color("#3d8bff"), OL, 2)
 	if stage >= 2:
 		_flowers(ci)
 	if stage >= 3:
 		_flag(ci, Vector2(36, -30))
 		for p in [Vector2(-40, -36), Vector2(42, 8), Vector2(-30, 6)]:
 			ci.draw_colored_polygon(Icons.star_pts(p, 7, 2.5, 4, 0.0), Color(1, 1, 0.85, 0.95))
-	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Мелкая анимация (пчёлы пасеки, брызги фонтана) — процедурно.
+static func draw_anim(ci: CanvasItem, index: int, stage: int, time: float) -> void:
+	if stage <= 0:
+		return
+	if index % 8 == 4:
+		for b in 3:
+			draw_bee(ci, bee_pos(b, time))
+	elif index % 8 == 7:
+		for k in 5:
+			var d := drop_state(k, time)
+			ci.draw_circle(Vector2(d.x, d.y), 3.0, Color(0.6, 0.9, 1.0, d.z))
+
+
+static func bee_pos(b: int, time: float) -> Vector2:
+	return Vector2(sin(time * 1.7 + b * 2.1) * 30, -26 + cos(time * 2.3 + b) * 10)
+
+
+static func draw_bee(ci: CanvasItem, p: Vector2) -> void:
+	ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(-2, -4), 4, 3), Color(1, 1, 1, 0.9))
+	Icons.ellipse(ci, p, 5, 4, Color("#ffd23f"), OL, 1.5)
+	ci.draw_line(p + Vector2(-1, -4), p + Vector2(-1, 4), OL, 1.5)
+
+
+## Брызга фонтана k: (x, y, alpha).
+static func drop_state(k: int, time: float) -> Vector3:
+	var ph := fposmod(time * 0.9 + k * 0.2, 1.0)
+	var x := lerpf(-2.0, -16.0 + k * 8.0, ph)
+	var y := 2.0 - sin(ph * PI) * 22.0 + ph * 22.0
+	return Vector3(x, y, 1.0 - ph * 0.5)
 
 
 static func _ghost(ci: CanvasItem, index: int) -> void:
@@ -111,21 +215,12 @@ static func _coop(ci: CanvasItem, stage: int) -> void:
 		Icons.ellipse(ci, Vector2(-28, 38), 7, 6, Color("#fff2d0"), OL, 2)
 
 
-static func _mill(ci: CanvasItem, stage: int, time: float) -> void:
+static func _mill_body(ci: CanvasItem) -> void:
 	Icons.shape(ci, PackedVector2Array([Vector2(-22, 40), Vector2(-15, -14), Vector2(15, -14), Vector2(22, 40)]), Color("#e8d9c0"), OL, 3.5)
 	for y in [0.0, 14.0, 28.0]:
 		ci.draw_line(Vector2(-19 + y * 0.05, y), Vector2(19 - y * 0.05, y), Color("#c9b48f"), 2)
 	_roof(ci, -15, 15, -12, -32, Color("#ff7b54"))
 	Icons.rrect(ci, Rect2(-7, 22, 14, 18), 6, Color("#8a4a1c"), OL, 2.5)
-	var hub := Vector2(0, -18)
-	var a0 := time * 0.8
-	for i in 4:
-		var a := a0 + TAU * i / 4.0
-		var dir := Vector2(cos(a), sin(a))
-		var nrm := Vector2(-dir.y, dir.x)
-		var pts := PackedVector2Array([hub + nrm * 2, hub + dir * 40 + nrm * 2, hub + dir * 40 + nrm * 12, hub + dir * 10 + nrm * 12])
-		Icons.shape(ci, pts, Color("#fff7e8"), OL, 2.5)
-	Icons.circle(ci, hub, 5, Color("#ffd23f"), OL, 2.5)
 
 
 static func _greenhouse(ci: CanvasItem, stage: int) -> void:
@@ -147,7 +242,7 @@ static func _greenhouse(ci: CanvasItem, stage: int) -> void:
 	Icons.gloss(ci, Vector2(-16, -16), 10, 6, 0.6)
 
 
-static func _apiary(ci: CanvasItem, stage: int, time: float) -> void:
+static func _apiary(ci: CanvasItem, stage: int) -> void:
 	var hives := 1 if stage == 1 else (2 if stage == 2 else 3)
 	for h in hives:
 		var x := -10.0 + (h - (hives - 1) * 0.5) * 30.0 + 10.0
@@ -155,11 +250,6 @@ static func _apiary(ci: CanvasItem, stage: int, time: float) -> void:
 			Icons.rrect(ci, Rect2(x - 14, 34 - k * 13 - 13, 28, 13), 4, Color("#ffc928") if k % 2 == 0 else Color("#ffb21f"), OL, 2.5)
 		Icons.shape(ci, PackedVector2Array([Vector2(x - 17, -5), Vector2(x, -16), Vector2(x + 17, -5)]), Color("#b8692e"), OL, 2.5)
 		ci.draw_circle(Vector2(x, 26), 3, OL)
-	for b in 3:
-		var p := Vector2(sin(time * 1.7 + b * 2.1) * 30, -26 + cos(time * 2.3 + b) * 10)
-		ci.draw_colored_polygon(Icons.ellipse_pts(p + Vector2(-2, -4), 4, 3), Color(1, 1, 1, 0.9))
-		Icons.ellipse(ci, p, 5, 4, Color("#ffd23f"), OL, 1.5)
-		ci.draw_line(p + Vector2(-1, -4), p + Vector2(-1, 4), OL, 1.5)
 
 
 static func _dairy(ci: CanvasItem, stage: int) -> void:
@@ -176,23 +266,11 @@ static func _dairy(ci: CanvasItem, stage: int) -> void:
 		Icons.ellipse(ci, Vector2(-42, 31), 9, 3, Color("#ffe066"), OL, 0)
 
 
-static func _windmill(ci: CanvasItem, stage: int, time: float) -> void:
+static func _windmill_body(ci: CanvasItem) -> void:
 	Icons.shape(ci, PackedVector2Array([Vector2(-6, 42), Vector2(-3, -20), Vector2(3, -20), Vector2(6, 42)]), Color("#ffffff"), OL, 3)
-	var hub := Vector2(0, -22)
-	var a0 := time * 1.6
-	for i in 3:
-		var a := a0 + TAU * i / 3.0
-		var dir := Vector2(cos(a), sin(a))
-		var nrm := Vector2(-dir.y, dir.x)
-		Icons.shape(ci, PackedVector2Array([hub + nrm * 3, hub + dir * 44, hub - nrm * 5 + dir * 12]), Color("#e8f4ff"), OL, 2.5)
-	Icons.circle(ci, hub, 5, Color("#3fa9ff"), OL, 2.5)
-	if stage >= 2:
-		Icons.rrect(ci, Rect2(-34, 28, 22, 12), 2, Color("#3d8bff"), OL, 2)
-		ci.draw_line(Vector2(-34, 34), Vector2(-12, 34), Color("#9cc6ff"), 1.5)
-		Icons.rrect(ci, Rect2(14, 28, 22, 12), 2, Color("#3d8bff"), OL, 2)
 
 
-static func _fountain(ci: CanvasItem, stage: int, time: float) -> void:
+static func _fountain(ci: CanvasItem, _stage: int) -> void:
 	for i in 6:
 		var r := 44.0 - i * 4.0
 		ci.draw_arc(Vector2(0, 14), r, PI, TAU, 28, Palette.piece(i), 4.0, true)
@@ -200,11 +278,6 @@ static func _fountain(ci: CanvasItem, stage: int, time: float) -> void:
 	ci.draw_colored_polygon(Icons.ellipse_pts(Vector2(0, 30), 30, 6), Color("#7fd8ff"))
 	Icons.rrect(ci, Rect2(-5, 6, 10, 24), 3, Color("#e8d9c0"), OL, 2.5)
 	Icons.ellipse(ci, Vector2(0, 6), 14, 5, Color("#e8d9c0"), OL, 2.5)
-	for k in 5:
-		var ph := fposmod(time * 0.9 + k * 0.2, 1.0)
-		var x := lerpf(-2.0, -16.0 + k * 8.0, ph)
-		var y := 2.0 - sin(ph * PI) * 22.0 + ph * 22.0
-		ci.draw_circle(Vector2(x, y), 3.0, Color(0.6, 0.9, 1.0, 1.0 - ph * 0.5))
 
 
 static func _fence(ci: CanvasItem) -> void:
