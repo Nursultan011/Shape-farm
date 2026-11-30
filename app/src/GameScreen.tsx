@@ -1,89 +1,80 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppState, StyleSheet, Vibration, View } from 'react-native';
 import { GodotView, GodotViewRef } from 'react-native-godot';
-import { EMPTY_STATE, GameState, GodotMessage, RnMessage, UpgradeId, isGodotMessage } from './bridge';
-import { Hud } from './components/Hud';
-import { ShopModal } from './components/ShopModal';
-import { colors, shapeColors } from './theme';
+import { GodotMessage, Profile, EMPTY_PROFILE, RnMessage, isGodotMessage, profileFrom } from './bridge';
+import { createHapticGate, hapticPatternFor } from './haptics';
+import { Splash } from './components/Splash';
+import { colors } from './theme';
 
 // .pck собирается из ../godot скриптом `npm run pck` (scripts/gen-pck.sh).
 const GAME_PCK = require('../assets/game.pck');
 const MAIN_SCENE = 'res://scenes/main.tscn';
 
-interface Toast {
-  id: number;
-  text: string;
-  color: string;
-}
+/** Если "ready" так и не пришёл (старый .pck, сбой моста) — не держим заставку вечно. */
+const SPLASH_FAILSAFE_MS = 15_000;
 
 /**
- * Экран игры: Godot рисует поле и обрабатывает тапы, React Native — HUD и магазин.
- * Состояние (монеты, улучшения) живёт в Godot и приходит сообщениями "state".
+ * Экран игры: Godot рисует всё (карту, уровни, поле, попапы) на весь экран.
+ * React Native — тонкая оболочка: заставка до "ready", хаптика по событиям, AppState.
  */
 export function GameScreen() {
-  const insets = useSafeAreaInsets();
   const godot = useRef<GodotViewRef>(null);
   const [ready, setReady] = useState(false);
-  const [state, setState] = useState<GameState>(EMPTY_STATE);
-  const [shopOpen, setShopOpen] = useState(false);
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const toastId = useRef(0);
+  const [splashDone, setSplashDone] = useState(false);
+  const profile = useRef<Profile>(EMPTY_PROFILE);
+  const hapticGate = useRef(createHapticGate()).current;
 
   const send = useCallback((msg: RnMessage) => {
     godot.current?.emitMessage(msg);
-  }, []);
-
-  const pushToast = useCallback((text: string, color: string = colors.gold) => {
-    const id = ++toastId.current;
-    setToasts(prev => [...prev.slice(-3), { id, text, color }]);
-    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 1400);
   }, []);
 
   const onMessage = useCallback(
     (_instance: unknown, raw: unknown) => {
       if (!isGodotMessage(raw)) return;
       const msg: GodotMessage = raw;
-      switch (msg.type) {
-        case 'ready':
-        case 'state': {
-          const { type: _type, ...rest } = msg;
-          setState(rest as GameState);
-          if (msg.type === 'ready') {
-            setReady(true);
-            // HUD рисуем в React Native, внутренний HUD Godot скрываем.
-            godot.current?.emitMessage({ type: 'set_hud', visible: false } satisfies RnMessage);
-          }
-          break;
-        }
-        case 'break':
-          if (msg.count >= 5) {
-            pushToast(`+${msg.coins}  группа ×${msg.count}${msg.gold ? ' ✨' : ''}`, shapeColors[msg.shape] ?? colors.gold);
-          }
-          break;
-        case 'upgrade_result':
-          if (!msg.ok) pushToast('Недостаточно монет', colors.danger);
-          break;
-        case 'shuffle':
-          pushToast('Ходов нет — перемешиваем!', colors.text);
-          break;
-        case 'offline':
-          pushToast(`Пока вас не было: +${msg.coins} 🪙`);
-          break;
+
+      if (msg.type === 'ready' || msg.type === 'state') {
+        profile.current = profileFrom(msg);
+        // "state" в ответ на get_state тоже значит, что игра живая ("ready" мог уйти раньше подписки).
+        setReady(true);
+        return;
+      }
+
+      const pattern = hapticPatternFor(msg);
+      if (pattern && hapticGate(pattern, Date.now())) {
+        Vibration.vibrate(pattern);
       }
     },
-    [pushToast],
+    [hapticGate],
   );
 
   useEffect(() => {
     GodotView.startDrawing();
-    return () => GodotView.stopDrawing();
+    return () => {
+      Vibration.cancel();
+      GodotView.stopDrawing();
+    };
   }, []);
 
-  const buy = useCallback((id: UpgradeId) => send({ type: 'buy_upgrade', id }), [send]);
+  // Вернулись в приложение — просим свежий профиль (ежедневная награда и т.п. считаются в Godot).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => {
+      if (next === 'active') send({ type: 'get_state' });
+      else Vibration.cancel();
+    });
+    return () => sub.remove();
+  }, [send]);
+
+  useEffect(() => {
+    if (ready) return;
+    const timer = setTimeout(() => setReady(true), SPLASH_FAILSAFE_MS);
+    return () => clearTimeout(timer);
+  }, [ready]);
+
+  const onSplashHidden = useCallback(() => setSplashDone(true), []);
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+    <View style={styles.root}>
       <GodotView
         ref={godot}
         style={styles.godot}
@@ -92,18 +83,7 @@ export function GameScreen() {
         onMessage={onMessage}
         onReady={() => send({ type: 'get_state' })}
       />
-
-      <Hud state={state} ready={ready} onOpenShop={() => setShopOpen(true)} />
-
-      <View pointerEvents="none" style={styles.toasts}>
-        {toasts.map(t => (
-          <Text key={t.id} style={[styles.toast, { color: t.color }]}>
-            {t.text}
-          </Text>
-        ))}
-      </View>
-
-      <ShopModal visible={shopOpen} state={state} onBuy={buy} onClose={() => setShopOpen(false)} />
+      {!splashDone && <Splash hidden={ready} onHidden={onSplashHidden} />}
     </View>
   );
 }
@@ -111,18 +91,4 @@ export function GameScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   godot: { flex: 1 },
-  toasts: {
-    position: 'absolute',
-    top: '18%',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    gap: 6,
-  },
-  toast: {
-    fontSize: 20,
-    fontWeight: '800',
-    textShadowColor: 'rgba(0,0,0,0.6)',
-    textShadowRadius: 6,
-  },
 });

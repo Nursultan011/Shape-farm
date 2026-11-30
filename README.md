@@ -1,124 +1,122 @@
-# Shape Farm — фармилка на Godot внутри React Native
+# Shape Farm: Match Party
 
-Тапаешь по группе из 2+ одинаковых соседних фигурок — они разбиваются, падают новые, капают монеты.
-Монеты тратятся на улучшения: ценность фигурки, комбо, золотые фигурки (x5), авто-молот (idle-доход,
-работает и оффлайн), уменьшение числа видов фигурок. Прогресс сохраняется.
+Яркая match-3 головоломка на ферме фигурок (Godot 4.5, GDScript) с оболочкой на React Native.
+Меняй местами соседние фигурки, собирай ряды из 3+, делай ракеты, бомбы, пропеллеры и радуги,
+выполняй цели уровня за ограниченное число ходов, получай звёзды и отстраивай ферму.
+
+Вся графика и звук генерируются кодом: нет текстур, нет аудиофайлов, поэтому `.pck` получается крошечным.
+Единственный внешний ассет — шрифт Montserrat (OFL, `godot/fonts/`).
+
+## Механика
+
+| Матч | Фигура | Эффект |
+|---|---|---|
+| 4 в линию | Ракета (горизонт./вертик.) | весь ряд или колонка |
+| квадрат 2×2 | Пропеллер | бьёт крест вокруг и улетает в самую полезную цель |
+| L / T | Бомба | взрыв 5×5 |
+| 5 в линию | Радуга | все фигурки цвета, с которым её поменяли |
+
+Комбо из двух спецфигур: ракета+ракета даёт крест, ракета+бомба — 3 ряда и 3 колонки, бомба+бомба — взрыв 9×9,
+пропеллер уносит вторую фигуру к цели, радуга+X превращает самый частый цвет в X, радуга+радуга очищает всё поле.
+Спецфигуру можно активировать тапом или свапом с любой соседней фигуркой.
+
+**Цели и препятствия:** собрать фигурки цвета, тюки сена (1–3 удара), лёд (фигурка внутри заморожена),
+грядки-трава (1–2 слоя), морковки (довести до низа), очки на бонус-уровнях.
+Если тюк или лёд перекрывает колонку, фигурки скатываются в пустые клетки по диагонали.
+
+**60 уровней:**
+- 1–20 сделаны вручную, у полей фигурные формы (сердце, амбар, замок…), 21–60 сгенерированы с фиксированным seed;
+- уровни 1–4 обучают новым фигурам, новая механика появляется каждые 3–5 уровней;
+- каждый 10-й уровень бонусный, отмечены «Сложные» и «Очень сложные»;
+- баланс проверен ботом: `tests/bot_balance.gd`.
+
+## Геймификация (и чем лучше конкурентов)
+
+- **Без лимита жизней.** Играй сколько хочешь.
+- **Мягкая серия побед.** 1/2/3 победы подряд дают бесплатные ракету/бомбу/радугу на старте.
+  Поражение снижает серию на одну ступень, а не обнуляет её.
+- **«+5 ходов» после проигрыша** бесплатно один раз за попытку, дальше за монеты, которые реально заработать.
+- **«Помощь фермера»:** после 3 поражений на уровне можно взять +3 хода.
+- **Бустеры на уровне:** молоток, грабли (ряд), вилы (колонка), ветер (перемешать).
+  Открываются на 6/9/12/16 уровне, каждый с подарком ×3. Предстартовые бустеры открываются на 7 уровне.
+- **Сундуки** за каждые 10 уровней и каждые 30 звёзд.
+- **Ежедневный календарь** на 7 дней, без штрафа за пропуск.
+- **14 достижений.**
+- **Ферма:** 8 построек (Амбар, Курятник, Мельница, Теплица, Пасека, Сыроварня, Ветряк, Радужный фонтан),
+  по 3 стадии, покупаются звёздами.
+- **Карта** из 8 цветных зон.
+- **Настройки:** звук, музыка, тряска, скорость анимаций ×1/×1.5/×2, сброс прогресса.
+- Мгновенный рестарт, подсказка через 5 с, «Урожай!» в конце уровня (оставшиеся ходы превращаются в ракеты),
+  хвалебные надписи на каскадах.
+
+Сохранение: `user://shape_farm_m3.json`. Монеты из старой версии (фармилки) один раз превращаются в приветственный подарок.
+
+## Структура
 
 ```
-shape-farm/
-├── godot/        Игра на Godot 4 (GDScript). Запускается и сама по себе.
-│   ├── scenes/main.tscn
-│   ├── scripts/
-│   │   ├── board_logic.gd   чистая логика поля (группы, гравитация, перемешивание) — покрыта тестами
-│   │   ├── board.gd         узел поля: ввод, анимации, авто-молот
-│   │   ├── tile.gd          фигурка (рисуется процедурно, без текстур)
-│   │   ├── game.gd          autoload Game: монеты, улучшения, сохранение, оффлайн-доход
-│   │   ├── bridge.gd        autoload Bridge: мост к React Native
-│   │   ├── hud.gd           встроенный HUD/магазин (скрывается, когда HUD рисует RN)
-│   │   └── main.gd
-│   ├── tests/               headless-тесты
-│   └── export_presets.cfg   пресет iOS для сборки .pck
-└── app/          React Native 0.88 (bare). Встраивает Godot через react-native-godot.
-    ├── App.tsx
-    ├── src/GameScreen.tsx         GodotView + HUD + магазин
-    ├── src/bridge.ts              типы сообщений Godot <-> RN
-    ├── src/components/            Hud.tsx, ShopModal.tsx
-    ├── scripts/gen-pck.sh         собирает godot/ -> app/assets/game.pck
-    └── assets/game.pck            (генерируется, в git не хранится)
+godot/
+├── scenes/main.tscn
+├── scripts/
+│   ├── core/match_logic.gd   чистая логика match-3 (шаги для анимации, спецфигуры, блокеры, финал, подсказки)
+│   ├── core/levels.gd        60 уровней + генератор
+│   ├── board/                Board (ввод + анимации шагов), Piece, PieceArt (процедурная отрисовка), Fx
+│   ├── ui/                   карта, экран уровня, попапы, ферма, иконки, палитра
+│   ├── audio/sfx.gd          процедурный синтезатор звуков (autoload Sfx)
+│   ├── game.gd               autoload Game: профиль, экономика, награды, сохранение
+│   ├── bridge.gd             autoload Bridge: мост к React Native
+│   └── main.gd               менеджер экранов
+├── shaders/sky.gdshader      анимированное небо
+├── fonts/Montserrat.ttf
+└── tests/
+app/                          React Native оболочка: GodotView на весь экран, заставка, вибрация
 ```
 
-## 1. Запустить игру отдельно в Godot
+## Запуск в Godot
 
-1. Открыть папку `godot/` в Godot 4.5+ (Project → Import).
-2. Нажать F5. Мышь эмулирует тап.
+Открой папку `godot/` в Godot 4.5+ и нажми F5. Мышь эмулирует тач.
 
-Тесты (без окна):
+Для сборки под React Native нужен Godot **4.5.x**: react-native-godot 0.0.13 собран на нём.
+Если открыть проект в более новом редакторе, он поднимет версию в `project.godot`.
+
+## Тесты
 
 ```bash
-godot --headless --path godot --script tests/test_board_logic.gd
+godot --headless --path godot --import
+godot --headless --path godot --script tests/test_match_logic.gd     # логика: спецфигуры, комбо, блокеры, гравитация…
+godot --headless --path godot --script tests/test_levels.gd          # валидность всех уровней
+godot --headless --path godot tests/board_scene_test.tscn            # поле + анимации + сигналы
+godot --headless --path godot tests/smoke_scene.tscn                 # весь UI-флоу, награды, сохранения (сбрасывает сейв!)
+godot --headless --path godot --script tests/bot_balance.gd -- 1 30  # бот-балансировка (долго)
 ```
 
-```bash
-godot --headless --path godot tests/smoke_scene.tscn --quit-after 600
-```
+Скриншоты: `SHAPE_FARM_SCREENSHOT_DIR=/tmp/shots godot --path godot tests/smoke_scene.tscn` (без `--headless`).
+Галерея фигурок: `godot --path godot tests/art_gallery.tscn`.
 
-Второй тест загружает реальную сцену, разбивает группы напрямую и через событие тапа,
-покупает улучшения и проверяет, что поле сходится с логикой. **Он сбрасывает сохранение.**
-Со `SHAPE_FARM_SCREENSHOT=/path/shot.png` и без `--headless` он ещё и сохраняет скриншот.
-
-## 1a. Запустить в браузере
-
-В `export_presets.cfg` есть пресет **Web** (без потоков, поэтому не нужны COOP/COEP-заголовки).
-Нужны установленные шаблоны экспорта для твоей версии Godot.
+## Браузер
 
 ```bash
 godot --headless --path godot --export-release "Web" godot/export/web/index.html
-```
-
-```bash
 python3 -m http.server 8765 --bind 127.0.0.1 --directory godot/export/web
 ```
 
-Открыть http://127.0.0.1:8765/index.html. Папка `godot/export/` в git не хранится.
+Затем открой http://127.0.0.1:8765. Нужны шаблоны экспорта для твоей версии Godot.
 
-## 2. Запустить внутри React Native (iOS)
-
-Требования [react-native-godot](https://github.com/calico-games/react-native-godot) 0.0.13:
-**Godot 4.5.x** для экспорта .pck, React Native ≥ 0.78, iOS 15.1+, **только реальное устройство**
-(iOS Simulator не поддерживается, Android «скоро»).
+## React Native (iOS)
 
 ```bash
 cd app && npm install
-```
-
-Собрать .pck (укажи бинарник Godot 4.5, если по умолчанию стоит другая версия):
-
-```bash
 GODOT_BIN=/Applications/Godot45.app/Contents/MacOS/Godot npm run pck
-```
-
-Установить поды и собрать на устройство:
-
-```bash
 cd ios && pod install && cd .. && npx react-native run-ios --device
 ```
 
-Один ручной шаг: в Xcode перетащить `app/assets/project.godot` в проект ShapeFarm
-(галочка Copy Bundle Resources) — библиотека читает его из бандла при старте движка.
+Один ручной шаг: в Xcode перетащи `app/assets/project.godot` в проект (Copy Bundle Resources).
+Проверка: `npm run typecheck && npm test`.
 
-Проверить TypeScript и Jest:
-
-```bash
-npm run typecheck && npm test
-```
-
-## Протокол сообщений Godot ↔ React Native
-
-Godot-сторона — `godot/scripts/bridge.gd`, RN — `app/src/bridge.ts`.
+### Протокол Godot ↔ RN
 
 | Направление | type | Поля |
 |---|---|---|
-| Godot → RN | `ready`, `state` | coins, total_coins, total_broken, taps, best_group, per_tile, combo_bonus, gold_chance, auto_interval, kinds, upgrades[] |
-| Godot → RN | `break` | count, shape, gold, coins, by_player |
-| Godot → RN | `upgrade_result` | id, ok, level |
-| Godot → RN | `shuffle`, `offline` | — / coins, seconds |
-| RN → Godot | `get_state` | — |
-| RN → Godot | `buy_upgrade` | id: value, combo, gold, auto, kinds |
-| RN → Godot | `set_hud` | visible — скрыть встроенный HUD Godot, когда HUD рисует RN |
-| RN → Godot | `reset`, `toast` | — / text |
-
-Экономика живёт в Godot: RN только отправляет команды и отрисовывает присланное состояние,
-поэтому игра одинаково работает и без оболочки.
-
-## Экономика
-
-| Улучшение | Эффект | Базовая цена | Рост |
-|---|---|---|---|
-| Ценность | +1 монета за фигурку | 25 | ×1.55 |
-| Комбо | +1 монета за каждую фигурку сверх двух | 60 | ×1.65 |
-| Золото | +1% шанс золотой фигурки (x5) | 150 | ×1.5 |
-| Авто-молот | сам разбивает группу раз в 6с → быстрее с уровнем (мин. 0.8с); оффлайн вполсилы, до 8 ч | 200 | ×1.8 |
-| Меньше видов | 6 → 3 видов фигурок, группы крупнее | 800 | ×4 |
-
-Награда за группу: `count × per_tile + (count − 2) × combo + gold × per_tile × 4`.
-Если ходов нет, поле перемешивается — фарм никогда не останавливается.
+| Godot → RN | `ready`, `state` | coins, level, max_level, total_stars, streak, boosters{}, zone{index,name}, levels_count |
+| Godot → RN | `level_start` / `level_end` | level / level, won, stars, score, coins |
+| Godot → RN | `cascade`, `special`, `booster`, `reward` | level / kind / id / kind, amount |
+| RN → Godot | `get_state`, `reset`, `toast`, `open_level`, `set_hud` | — / — / text / level / visible |

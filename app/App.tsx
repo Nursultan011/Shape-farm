@@ -1,6 +1,6 @@
 /**
- * Shape Farm — фармилка на Godot внутри React Native.
- * Игра (поле, фигурки, экономика) живёт в ../godot, здесь — оболочка приложения.
+ * Shape Farm: Match Party — match-3 по уровням на Godot внутри React Native.
+ * Вся игра и весь UI живут в ../godot, здесь — тонкая оболочка (заставка, хаптика).
  */
 
 import React from 'react';
@@ -13,7 +13,7 @@ function App() {
   return (
     <GodotProvider>
       <SafeAreaProvider>
-        <StatusBar barStyle="light-content" />
+        <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
         <GameScreen />
       </SafeAreaProvider>
     </GodotProvider>
