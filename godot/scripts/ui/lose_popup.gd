@@ -15,13 +15,13 @@ var extra_button: ChunkyButton
 func _init(left: Dictionary = {}, bought: int = 0) -> void:
 	goals_left = left
 	times_bought = bought
-	title = "Ходы закончились!"
+	title = Loc.t("Ходы закончились!")
 	ribbon_color = Color("#ff4d5e")
 	closable = false
 
 
 func _build() -> void:
-	add_text("Осталось совсем чуть-чуть:", 26, Palette.INK_SOFT)
+	add_text(Loc.t("Осталось совсем чуть-чуть:"), 26, Palette.INK_SOFT)
 	var gh := UiKit.hbox(22)
 	for k in goals_left.keys():
 		if int(goals_left[k]) <= 0:
@@ -32,9 +32,9 @@ func _build() -> void:
 		gh.add_child(v)
 	content.add_child(gh)
 	var cost := Game.extra_moves_cost(times_bought)
-	var t := "+%d ходов" % Game.EXTRA_MOVES
+	var t := Loc.t("+%d ходов") % Game.EXTRA_MOVES
 	extra_button = UiKit.button(t, "green", 40, "", Vector2(0, 112))
-	var sub := UiKit.label("Бесплатно!" if cost == 0 else UiKit.format_int(cost), 26, Color("#fff09a"))
+	var sub := UiKit.label(Loc.t("Бесплатно!") if cost == 0 else UiKit.format_int(cost), 26, Color("#fff09a"))
 	if cost > 0:
 		var ic := UiKit.icon("coin", 40)
 		extra_button._content.add_child(ic)
@@ -45,7 +45,7 @@ func _build() -> void:
 			UiKit.bounce(extra_button, 1.08, 0.2)
 			var m := main
 			if m != null:
-				m.call("toast", "Не хватает монет — попробуй ещё раз, это бесплатно!")
+				m.call("toast", Loc.t("Не хватает монет — попробуй ещё раз, это бесплатно!"))
 			return
 		extra_moves.emit(cost)
 		close("extra"))
@@ -56,15 +56,15 @@ func _build() -> void:
 		var after := Game.streak_after_loss(Game.streak)
 		var sh := UiKit.hbox(8)
 		sh.add_child(UiKit.icon("flame", 40))
-		sh.add_child(UiKit.ink_label("Серия: x%d → x%d (не сгорит целиком)" % [Game.streak_tier(Game.streak), after], 22))
+		sh.add_child(UiKit.ink_label(Loc.t("Серия: x%d → x%d (не сгорит целиком)") % [Game.streak_tier(Game.streak), after], 22))
 		content.add_child(sh)
 	var row := UiKit.hbox(16)
-	var r := UiKit.button("Заново", "orange", 32, "restart", Vector2(250, 96))
+	var r := UiKit.button(Loc.t("Заново"), "orange", 32, "restart", Vector2(250, 96))
 	r.pressed.connect(func() -> void:
 		restart_pressed.emit()
 		close_now("restart"))
 	row.add_child(r)
-	var mp := UiKit.button("Карта", "blue", 32, "map", Vector2(230, 96))
+	var mp := UiKit.button(Loc.t("Карта"), "blue", 32, "map", Vector2(230, 96))
 	mp.pressed.connect(func() -> void:
 		map_pressed.emit()
 		close("map"))

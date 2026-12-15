@@ -25,6 +25,7 @@ func check(cond: bool, msg: String) -> void:
 
 
 func _ready() -> void:
+	Loc.force("ru")   # тесты ищут кнопки по русским подписям и не ждут окна выбора языка
 	shot_dir = OS.get_environment("SHAPE_FARM_SCREENSHOT_DIR")
 	if shot_dir != "":
 		DirAccess.make_dir_recursive_absolute(shot_dir)

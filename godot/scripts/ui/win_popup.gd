@@ -15,7 +15,7 @@ var _fx_parent: Control
 
 func _init(r: Dictionary = {}) -> void:
 	result = r
-	title = "Уровень пройден!"
+	title = Loc.t("Уровень пройден!")
 	ribbon_color = Color("#35d05c")
 	closable = false
 
@@ -43,7 +43,7 @@ func _build() -> void:
 			st.size = slot.size
 			st.pivot_offset = st.size * 0.5
 		stars_row.resized.connect(place)
-	_score_label = UiKit.label("Очки: 0", 34, Color("#ffd23f"))
+	_score_label = UiKit.label(Loc.t("Очки: 0"), 34, Color("#ffd23f"))
 	content.add_child(_score_label)
 	# монеты
 	var ch := UiKit.hbox(10)
@@ -52,12 +52,12 @@ func _build() -> void:
 	ch.add_child(_coins_label)
 	content.add_child(ch)
 	if bool(result.get("first", true)) == false:
-		add_text("Повторное прохождение", 20, Palette.INK_SOFT)
+		add_text(Loc.t("Повторное прохождение"), 20, Palette.INK_SOFT)
 	# серия
 	var streak := int(result.get("streak", 0))
 	var sh := UiKit.hbox(8)
 	sh.add_child(UiKit.icon("flame", 48))
-	sh.add_child(UiKit.ink_label("Серия побед: %d" % streak, 26))
+	sh.add_child(UiKit.ink_label(Loc.t("Серия побед: %d") % streak, 26))
 	for g in Game.streak_gifts(streak):
 		sh.add_child(UiKit.icon(String(g), 42))
 	content.add_child(sh)
@@ -66,10 +66,10 @@ func _build() -> void:
 	var spr := Game.chest_progress("star")
 	var level_ready := Game.chests_available_count("level") > 0
 	var star_ready := Game.chests_available_count("star") > 0
-	content.add_child(_chest_row("Сундук уровней", lp, level_ready, Color("#ff9f1c")))
-	content.add_child(_chest_row("Звёздный сундук", spr, star_ready, Color("#ffc21f")))
+	content.add_child(_chest_row(Loc.t("Сундук уровней"), lp, level_ready, Color("#ff9f1c")))
+	content.add_child(_chest_row(Loc.t("Звёздный сундук"), spr, star_ready, Color("#ffc21f")))
 	add_spacer(4)
-	next_button = add_button("Далее", "green", func() -> void:
+	next_button = add_button(Loc.t("Далее"), "green", func() -> void:
 		next_pressed.emit()
 		close("next"), "", 44, 108)
 
@@ -78,13 +78,13 @@ func _chest_row(t: String, prog: Dictionary, ready: bool, col: Color) -> Control
 	var h := UiKit.hbox(10)
 	h.add_child(UiKit.icon("chest_open" if ready else "chest", 56))
 	var v := UiKit.vbox(2)
-	var l := UiKit.ink_label(t + (" — готов!" if ready else ""), 20, Palette.INK)
+	var l := UiKit.ink_label(t + (Loc.t(" — готов!") if ready else ""), 20, Palette.INK)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	v.add_child(l)
 	var bar := FillBar.new(0, float(prog["goal"]), col)
 	bar.custom_minimum_size = Vector2(340, 34)
 	if ready:
-		bar.text_override = "Открой на карте!"
+		bar.text_override = Loc.t("Открой на карте!")
 		bar.set_value(float(prog["goal"]))
 	else:
 		bar.set_value(float(prog["value"]))
@@ -107,7 +107,7 @@ func _on_shown() -> void:
 	var coins := int(result.get("coins", 0))
 	var t2 := create_tween()
 	t2.tween_interval(0.3)
-	t2.tween_method(func(v: float) -> void: _score_label.text = "Очки: " + UiKit.format_int(int(v)), 0.0, float(score), 1.0)
+	t2.tween_method(func(v: float) -> void: _score_label.text = Loc.t("Очки: ") + UiKit.format_int(int(v)), 0.0, float(score), 1.0)
 	t2.tween_method(func(v: float) -> void: _coins_label.text = "+" + UiKit.format_int(int(v)), 0.0, float(coins), 0.6)
 	t2.tween_callback(func() -> void:
 		Sfx.play("coin")

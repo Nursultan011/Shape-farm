@@ -24,6 +24,7 @@ var _backup := ""
 
 
 func _ready() -> void:
+	Loc.force("ru")   # тесты ищут кнопки по русским подписям и не ждут окна выбора языка
 	if FileAccess.file_exists(SAVE):
 		_backup = FileAccess.get_file_as_string(SAVE)
 	await get_tree().process_frame

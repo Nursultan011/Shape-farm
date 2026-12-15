@@ -15,7 +15,7 @@ var _pre_buttons: Dictionary = {}
 func _init(n: int = 1) -> void:
 	level_n = n
 	data = Game.level_data(n)
-	title = "Уровень %d" % n
+	title = Loc.t("Уровень %d") % n
 	var bonus := Game.is_bonus_level(data)
 	ribbon_color = MapContent.difficulty_color(String(data.get("difficulty", "normal")), bonus).darkened(0.05)
 	if String(data.get("difficulty", "")) == "normal" and not bonus:
@@ -28,11 +28,11 @@ func _build() -> void:
 	if bonus or diff != "normal":
 		var t := ""
 		if bonus:
-			t = "Бонусный уровень: много монет!"
+			t = Loc.t("Бонусный уровень: много монет!")
 		elif diff == "hard":
-			t = "Сложный уровень · награда x2"
+			t = Loc.t("Сложный уровень · награда x2")
 		else:
-			t = "Очень сложный · награда x3"
+			t = Loc.t("Очень сложный · награда x3")
 		var badge := PanelContainer.new()
 		badge.add_theme_stylebox_override("panel", UiKit.pill_style(MapContent.difficulty_color(diff, bonus)))
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -46,7 +46,7 @@ func _build() -> void:
 		sh.add_child(UiKit.icon("star" if i < stars else "star_empty", 52 if i == 1 else 44))
 	content.add_child(sh)
 	# Цели
-	add_text("Собери:", 26, Palette.INK_SOFT)
+	add_text(Loc.t("Собери:"), 26, Palette.INK_SOFT)
 	var goals_panel := PanelContainer.new()
 	var gp := UiKit.box(Color("#ffe8c2"), 26)
 	gp.set_content_margin_all(14)
@@ -61,11 +61,11 @@ func _build() -> void:
 		v.add_child(UiKit.label(UiKit.format_int(int(goals[k])), 30))
 		gh.add_child(v)
 	content.add_child(goals_panel)
-	var moves_l := add_text("Ходов: %d" % int(data.get("moves", 0)), 26, Palette.INK)
+	var moves_l := add_text(Loc.t("Ходов: %d") % int(data.get("moves", 0)), 26, Palette.INK)
 	moves_l.name = "MovesLabel"
 	# Пре-бустеры
 	if Game.is_booster_unlocked("rocket"):
-		add_text("Бустеры на старт:", 24, Palette.INK_SOFT)
+		add_text(Loc.t("Бустеры на старт:"), 24, Palette.INK_SOFT)
 		var ph := UiKit.hbox(18)
 		for id in Game.PRE_BOOSTERS:
 			var b := ChunkyButton.new()
@@ -79,7 +79,7 @@ func _build() -> void:
 			_pre_buttons[id] = b
 		content.add_child(ph)
 	else:
-		add_text("Бустеры на старт откроются на уровне %d" % Game.PRE_BOOSTER_UNLOCK, 22, Palette.INK_SOFT)
+		add_text(Loc.t("Бустеры на старт откроются на уровне %d") % Game.PRE_BOOSTER_UNLOCK, 22, Palette.INK_SOFT)
 	# Серия побед
 	var gifts := Game.streak_gifts(Game.streak)
 	if not gifts.is_empty():
@@ -89,7 +89,7 @@ func _build() -> void:
 		var shb := UiKit.hbox(8)
 		sp.add_child(shb)
 		shb.add_child(UiKit.icon("flame", 46))
-		shb.add_child(UiKit.label("Серия побед! Подарок:", 24))
+		shb.add_child(UiKit.label(Loc.t("Серия побед! Подарок:"), 24))
 		for g in gifts:
 			shb.add_child(UiKit.icon(String(g), 46))
 		sp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -97,7 +97,7 @@ func _build() -> void:
 	# Помощь фермера
 	if Game.farmer_help_available(level_n):
 		var hb := ChunkyButton.new()
-		hb.setup("Помощь фермера: +%d хода" % Game.FARMER_HELP_MOVES, "green", 26, "avatar", Vector2(0, 80))
+		hb.setup(Loc.t("Помощь фермера: +%d хода") % Game.FARMER_HELP_MOVES, "green", 26, "avatar", Vector2(0, 80))
 		hb.pressed.connect(func() -> void:
 			use_help = not use_help
 			hb.set_color("green" if use_help else "grey")
@@ -105,7 +105,7 @@ func _build() -> void:
 		content.add_child(hb)
 		_update_moves()
 	add_spacer(4)
-	play_button = add_button("Играть", "green", _on_play, "play", 46, 112)
+	play_button = add_button(Loc.t("Играть"), "green", _on_play, "play", 46, 112)
 	play_button.click_sound = "unlock"
 
 
@@ -119,7 +119,7 @@ func _update_moves() -> void:
 	if l == null:
 		return
 	var extra := Game.FARMER_HELP_MOVES if (use_help and Game.farmer_help_available(level_n)) else 0
-	l.text = "Ходов: %d" % int(data.get("moves", 0)) + ("  (+%d)" % extra if extra > 0 else "")
+	l.text = Loc.t("Ходов: %d") % int(data.get("moves", 0)) + ("  (+%d)" % extra if extra > 0 else "")
 
 
 func _toggle_pre(id: String) -> void:

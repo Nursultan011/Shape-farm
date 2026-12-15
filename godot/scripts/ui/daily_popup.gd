@@ -11,7 +11,7 @@ var _pulse_tw: Tween
 
 
 func _init() -> void:
-	title = "Награды"
+	title = Loc.t("Награды")
 	ribbon_color = Color("#ff5c9a")
 	close_on_dim = true
 	panel_width = 660.0
@@ -28,7 +28,7 @@ static func reward_row(rewards: Dictionary, icon_size: float = 40.0, font_size: 
 
 
 func _build() -> void:
-	add_text("Заходи каждый день за подарками! Пропустил день — не беда, прогресс сохраняется.", 22, Palette.INK_SOFT)
+	add_text(Loc.t("Заходи каждый день за подарками! Пропустил день — не беда, прогресс сохраняется."), 22, Palette.INK_SOFT)
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 10)
@@ -42,7 +42,7 @@ func _build() -> void:
 		tile.custom_minimum_size = Vector2(136, 150)
 		var v := UiKit.vbox(4)
 		tile.add_child(v)
-		v.add_child(UiKit.label("День %d" % (d + 1), 22))
+		v.add_child(UiKit.label(Loc.t("День %d") % (d + 1), 22))
 		var rw: Dictionary = Game.DAILY_REWARDS[d]
 		var icons := UiKit.hbox(2)
 		for k in rw.keys():
@@ -59,7 +59,7 @@ func _build() -> void:
 		v.add_child(chk)
 		grid.add_child(tile)
 		_tiles.append(tile)
-	claim_button = add_button("Забрать", "green", _on_claim, "gift", 38, 104)
+	claim_button = add_button(Loc.t("Забрать"), "green", _on_claim, "gift", 38, 104)
 	_refresh()
 
 
@@ -96,11 +96,11 @@ func _refresh() -> void:
 		else:
 			tile.scale = Vector2.ONE
 	if can:
-		claim_button.set_text_value("Забрать")
+		claim_button.set_text_value(Loc.t("Забрать"))
 		claim_button.set_color("green")
 		claim_button.disabled = false
 	else:
-		claim_button.set_text_value("Приходи завтра!")
+		claim_button.set_text_value(Loc.t("Приходи завтра!"))
 		claim_button.set_color("grey")
 		claim_button.disabled = true
 

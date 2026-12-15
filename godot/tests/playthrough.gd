@@ -59,6 +59,7 @@ func check(cond: bool, msg: String) -> bool:
 
 
 func _ready() -> void:
+	Loc.force("ru")   # тесты ищут кнопки по русским подписям и не ждут окна выбора языка
 	OS.add_logger(elog)
 	shot_dir = OS.get_environment("PT_SHOTS")
 	if shot_dir != "":

@@ -95,7 +95,7 @@ const ACHIEVEMENTS := [
 	{"id": "daily_7", "name": "Верный друг", "desc": "Забери 7 ежедневных наград", "stat": "daily_claims", "goal": 7, "coins": 300},
 ]
 
-const DEFAULT_SETTINGS := {"sound": true, "music": true, "anim_speed": 1.0, "shake": true}
+const DEFAULT_SETTINGS := {"sound": true, "music": true, "anim_speed": 1.0, "shake": true, "lang": ""}
 
 # ---------- состояние профиля ----------
 var coins := 0
@@ -163,7 +163,7 @@ static func zone_of(n: int) -> int:
 
 
 static func zone_name(index: int) -> String:
-	return String(Palette.zone(index)["name"])
+	return Loc.t(String(Palette.zone(index)["name"]))
 
 
 static func is_bonus_level(data: Dictionary) -> bool:
@@ -665,6 +665,19 @@ func set_setting(key: String, value: Variant) -> void:
 	save_game()
 
 
+## true, пока игрок не выбрал язык: main.gd покажет окно выбора (первый запуск).
+func needs_language_choice() -> bool:
+	return Loc.forced == "" and String(setting("lang")) == ""
+
+
+## Запомнить язык интерфейса ("ru" / "en" / "es") и сразу включить его.
+func set_language(code: String) -> void:
+	if not (code in Loc.LANGS):
+		return
+	set_setting("lang", code)
+	Loc.apply(code)
+
+
 func anim_speed() -> float:
 	return float(setting("anim_speed"))
 
@@ -866,6 +879,9 @@ func from_save_dict(d: Dictionary) -> void:
 	settings["shake"] = _as_bool(st.get("shake", true), true)
 	var spd := _as_float(st.get("anim_speed", 1.0), 1.0)
 	settings["anim_speed"] = spd if spd in [1.0, 1.5, 2.0] else 1.0
+	var lg := _as_str(st.get("lang", ""))
+	settings["lang"] = lg if lg in Loc.LANGS else ""
+	Loc.apply(String(settings["lang"]))
 	seen = _bool_dict(d.get("seen", {}))
 	welcome_gift = clampi(_as_int(d.get("welcome_gift", 0)), 0, WELCOME_GIFT_CAP)
 	migrated_old_save = _as_bool(d.get("migrated_old_save", false))
@@ -948,6 +964,7 @@ func load_game() -> void:
 		from_save_dict(data)
 	migrate_old_save()
 	_check_achievements()
+	Loc.apply(String(setting("lang")))
 	profile_changed.emit()
 
 

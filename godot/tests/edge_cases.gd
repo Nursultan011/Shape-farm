@@ -84,6 +84,7 @@ func _profile() -> void:
 
 
 func _ready() -> void:
+	Loc.force("ru")   # тесты ищут кнопки по русским подписям и не ждут окна выбора языка
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	for p in _paths():
 		if FileAccess.file_exists(p):

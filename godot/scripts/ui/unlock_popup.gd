@@ -7,7 +7,7 @@ var booster_id := "hammer"
 
 func _init(id: String = "hammer") -> void:
 	booster_id = id
-	title = "Новый бустер!" if id != "pre" else "Бустеры на старт!"
+	title = Loc.t("Новый бустер!") if id != "pre" else Loc.t("Бустеры на старт!")
 	ribbon_color = Color("#ff9f1c")
 
 
@@ -42,18 +42,18 @@ func _build() -> void:
 		var ic := UiKit.icon(String(id), 150 if ids.size() == 1 else 110)
 		row.add_child(ic)
 	if booster_id == "pre":
-		add_text("Ракета, бомба и радуга появятся на поле в начале уровня. Выбирай их в окне старта!", 26)
+		add_text(Loc.t("Ракета, бомба и радуга появятся на поле в начале уровня. Выбирай их в окне старта!"), 26)
 	else:
 		var info: Dictionary = Game.BOOSTER_INFO[booster_id]
-		add_text(String(info["name"]), 40, Palette.INK)
-		add_text(String(info["desc"]), 26)
+		add_text(Loc.t(String(info["name"])), 40, Palette.INK)
+		add_text(Loc.t(String(info["desc"])), 26)
 	var gift := PanelContainer.new()
 	gift.add_theme_stylebox_override("panel", UiKit.pill_style(Color("#35d05c")))
 	gift.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gift.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	gift.add_child(UiKit.label("Дарим по %d штуки!" % Game.UNLOCK_GIFT, 28))
+	gift.add_child(UiKit.label(Loc.t("Дарим по %d штуки!") % Game.UNLOCK_GIFT, 28))
 	content.add_child(gift)
-	add_button("Отлично!", "green", func() -> void: close("ok"), "", 38, 100)
+	add_button(Loc.t("Отлично!"), "green", func() -> void: close("ok"), "", 38, 100)
 
 
 func _on_shown() -> void:

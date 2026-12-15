@@ -18,10 +18,11 @@ config/name="Shape Farm: Match Party"
 config/description="Яркая match-3 головоломка на ферме фигурок: проходи уровни, собирай звёзды, отстраивай ферму."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.5", "Mobile")
-config/icon="res://icon.svg"
+config/icon="res://art/logo.png"
 
 [autoload]
 
+Loc="*res://scripts/core/loc.gd"
 ArtCache="*res://scripts/core/art_cache.gd"
 Game="*res://scripts/game.gd"
 Bridge="*res://scripts/bridge.gd"

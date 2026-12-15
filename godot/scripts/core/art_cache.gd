@@ -151,5 +151,13 @@ func clear() -> void:
 	_cache.clear()
 
 
+## Сбросить весь кэш и перерисовать подписчиков (например, после смены языка: в запечённых
+## текстурах есть текст).
+func invalidate() -> void:
+	clear()
+	Baked.reset()
+	density_changed.emit()
+
+
 func count() -> int:
 	return _cache.size()

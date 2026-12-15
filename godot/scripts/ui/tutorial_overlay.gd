@@ -81,11 +81,11 @@ func _build_card() -> void:
 		ill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		ill.draw.connect(_draw_illustration.bind(ill))
 		v.add_child(ill)
-	var l := UiKit.ink_label(String(TEXTS.get(mode, "Собери все цели уровня, пока не кончились ходы!")), 28, Palette.INK, true)
+	var l := UiKit.ink_label(Loc.t(String(TEXTS.get(mode, "Собери все цели уровня, пока не кончились ходы!"))), 28, Palette.INK, true)
 	l.custom_minimum_size = Vector2(460, 0)
 	v.add_child(l)
 	if mode != "swap":
-		var tap := UiKit.label("Нажми, чтобы продолжить", 20, Color("#ffd23f"))
+		var tap := UiKit.label(Loc.t("Нажми, чтобы продолжить"), 20, Color("#ffd23f"))
 		v.add_child(tap)
 		UiKit.pulse_forever(tap, 1.06, 1.0)
 

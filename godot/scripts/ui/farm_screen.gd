@@ -25,13 +25,13 @@ func _ready() -> void:
 	var back := UiKit.button("", "blue", 26, "map", Vector2(92, 88))
 	back.pressed.connect(func() -> void: back_pressed.emit())
 	head.add_child(back)
-	var title := Ribbon.new("Моя ферма", Color("#35d05c"), 40)
+	var title := Ribbon.new(Loc.t("Моя ферма"), Color("#35d05c"), 40)
 	title.custom_minimum_size = Vector2(360, 84)
 	head.add_child(title)
 	_stars_pill = UiKit.counter_pill("star", "0", 32)
 	head.add_child(_stars_pill)
 	v.add_child(head)
-	var sub := UiKit.label("Трать звёзды за уровни, чтобы отстроить ферму!", 22)
+	var sub := UiKit.label(Loc.t("Трать звёзды за уровни, чтобы отстроить ферму!"), 22)
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(sub)
 	_scroll = ScrollContainer.new()
@@ -68,14 +68,14 @@ func _card(i: int) -> Control:
 	var v := UiKit.vbox(6)
 	v.mouse_filter = Control.MOUSE_FILTER_PASS
 	p.add_child(v)
-	var name_l := UiKit.label(String(Game.BUILDINGS[i]["name"]), 28)
+	var name_l := UiKit.label(Loc.t(String(Game.BUILDINGS[i]["name"])), 28)
 	v.add_child(name_l)
 	var bv := BuildingView.new(i)
 	bv.custom_minimum_size = Vector2(0, 200)
 	v.add_child(bv)
 	var stars := UiKit.hbox(4)
 	v.add_child(stars)
-	var btn := UiKit.button("Улучшить", "gold", 26, "star", Vector2(0, 80))
+	var btn := UiKit.button(Loc.t("Улучшить"), "gold", 26, "star", Vector2(0, 80))
 	btn.name = "Upgrade_%d" % i
 	btn.pressed.connect(_on_upgrade.bind(i))
 	v.add_child(btn)
@@ -96,18 +96,18 @@ func refresh() -> void:
 		var b: ChunkyButton = c["button"]
 		var view: BuildingView = c["view"]
 		if not Game.building_unlocked(i):
-			b.set_text_value("Зона %d" % (i + 1))
+			b.set_text_value(Loc.t("Зона %d") % (i + 1))
 			b.set_color("grey")
 			b.icon_node.icon_id = "lock"
 			view.tint = Color(0.75, 0.72, 0.85, 0.75)
 		elif st >= Game.BUILDING_STAGES:
-			b.set_text_value("Готово!")
+			b.set_text_value(Loc.t("Готово!"))
 			b.set_color("green")
 			b.icon_node.icon_id = "check"
 			view.tint = Color.WHITE
 		else:
 			var cost := Game.building_next_cost(i)
-			b.set_text_value(("Построить" if st == 0 else "Улучшить") + "  %d" % cost)
+			b.set_text_value((Loc.t("Построить") if st == 0 else Loc.t("Улучшить")) + "  %d" % cost)
 			b.set_color("gold" if Game.stars_available() >= cost else "grey")
 			b.icon_node.icon_id = "star"
 			view.tint = Color.WHITE
@@ -118,12 +118,12 @@ func _on_upgrade(i: int) -> void:
 	var c: Dictionary = _cards[i]
 	var b: ChunkyButton = c["button"]
 	if not Game.building_unlocked(i):
-		_toast("Откроется, когда дойдёшь до зоны %d" % (i + 1))
+		_toast(Loc.t("Откроется, когда дойдёшь до зоны %d") % (i + 1))
 		return
 	if Game.building_stage(i) >= Game.BUILDING_STAGES:
 		return
 	if not Game.upgrade_building(i):
-		_toast("Нужно больше звёзд — проходи уровни на 3 звезды!")
+		_toast(Loc.t("Нужно больше звёзд — проходи уровни на 3 звезды!"))
 		UiKit.bounce(b, 1.08, 0.2)
 		return
 	Sfx.play("unlock")

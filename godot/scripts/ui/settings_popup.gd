@@ -1,14 +1,15 @@
 class_name SettingsPopup
 extends GamePopup
-## Настройки: звук, музыка, тряска, скорость анимаций, сброс прогресса (с подтверждением).
+## Настройки: звук, музыка, тряска, скорость анимаций, язык, сброс прогресса (с подтверждением).
 
 signal reset_confirmed
+signal language_picked(code: String)
 
 var _speed_buttons: Dictionary = {}
 
 
 func _init() -> void:
-	title = "Настройки"
+	title = Loc.t("Настройки")
 	ribbon_color = Color("#a65bff")
 	close_on_dim = true
 
@@ -40,21 +41,21 @@ func _row(icon_id: String, t: String, right: Control) -> HBoxContainer:
 
 func _onoff(key: String) -> ChunkyButton:
 	var on := bool(Game.setting(key))
-	var b := UiKit.button("Вкл" if on else "Выкл", "green" if on else "grey", 26, "", Vector2(130, 72))
+	var b := UiKit.button(Loc.t("Вкл") if on else Loc.t("Выкл"), "green" if on else "grey", 26, "", Vector2(130, 72))
 	b.name = "Toggle_" + key
 	b.pressed.connect(func() -> void:
 		var v := not bool(Game.setting(key))
 		Game.set_setting(key, v)
 		b.set_color("green" if v else "grey")
-		b.set_text_value("Вкл" if v else "Выкл"))
+		b.set_text_value(Loc.t("Вкл") if v else Loc.t("Выкл")))
 	return b
 
 
 func _build() -> void:
-	content.add_child(_row("sound_on", "Звуки", _onoff("sound")))
-	content.add_child(_row("music", "Музыка", _onoff("music")))
-	content.add_child(_row("shake", "Тряска экрана", _onoff("shake")))
-	add_text("Скорость анимаций", 26, Palette.INK)
+	content.add_child(_row("sound_on", Loc.t("Звуки"), _onoff("sound")))
+	content.add_child(_row("music", Loc.t("Музыка"), _onoff("music")))
+	content.add_child(_row("shake", Loc.t("Тряска экрана"), _onoff("shake")))
+	add_text(Loc.t("Скорость анимаций"), 26, Palette.INK)
 	var sh := UiKit.hbox(12)
 	for sp in [1.0, 1.5, 2.0]:
 		var label := "x1" if sp == 1.0 else ("x1.5" if sp == 1.5 else "x2")
@@ -63,10 +64,18 @@ func _build() -> void:
 		sh.add_child(b)
 		_speed_buttons[sp] = b
 	content.add_child(sh)
+	add_text(Loc.t("Язык"), 26, Palette.INK)
+	var lh := UiKit.hbox(12)
+	for code in Loc.LANGS:
+		var lb := UiKit.button(String(Loc.NAMES[code]), "blue" if code == Loc.lang else "grey", 24, "", Vector2(150, 76))
+		lb.name = "Lang_" + code
+		lb.pressed.connect(func() -> void: language_picked.emit(code))
+		lh.add_child(lb)
+	content.add_child(lh)
 	add_spacer(6)
-	var reset := add_button("Сбросить прогресс", "red", _ask_reset, "restart", 26, 80)
+	var reset := add_button(Loc.t("Сбросить прогресс"), "red", _ask_reset, "restart", 26, 80)
 	reset.name = "ResetButton"
-	add_text("Shape Farm: Match Party · жизни бесконечны", 18, Palette.INK_SOFT)
+	add_text(Loc.t("Shape Farm: Match Party · жизни бесконечны"), 18, Palette.INK_SOFT)
 
 
 func _set_speed(sp: float) -> void:
@@ -76,7 +85,7 @@ func _set_speed(sp: float) -> void:
 
 
 func _ask_reset() -> void:
-	var c := ConfirmPopup.new("Точно сбросить весь прогресс? Звёзды, монеты и ферма пропадут.", "Сбросить")
+	var c := ConfirmPopup.new(Loc.t("Точно сбросить весь прогресс? Звёзды, монеты и ферма пропадут."), Loc.t("Сбросить"))
 	c.confirmed.connect(func() -> void:
 		reset_confirmed.emit()
 		close("reset"))

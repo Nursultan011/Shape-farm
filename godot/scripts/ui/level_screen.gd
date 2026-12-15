@@ -96,11 +96,11 @@ func _build_hud() -> void:
 	_moves_badge.draw.connect(_draw_moves_badge)
 	Baked.watch(_moves_badge)
 	add_child(_moves_badge)
-	_moves_title = UiKit.label("ХОДЫ", 18)
+	_moves_title = UiKit.label(Loc.t("ХОДЫ"), 18)
 	_moves_badge.add_child(_moves_title)
 	moves_label = UiKit.label(str(int(data.get("moves", 0))), 62)
 	_moves_badge.add_child(moves_label)
-	_level_label = UiKit.label("Уровень %d" % level_n, 24)
+	_level_label = UiKit.label(Loc.t("Уровень %d") % level_n, 24)
 	add_child(_level_label)
 	pause_button = ChunkyButton.new()
 	pause_button.setup("", "blue", 24, "pause", Vector2(82, 82))
@@ -257,7 +257,7 @@ static func _hud_bg_art(ci: CanvasItem, sz: Vector2) -> void:
 	UiKit.draw_round_rect(ci, Rect2(r.position + Vector2(8, 8), r.size - Vector2(16, 20)), 28, Color("#fff7e8"))
 	UiKit.draw_round_rect(ci, Rect2(r.position + Vector2(8, 8), Vector2(r.size.x - 16, 30)), 22, Color(1, 1, 1, 0.6))
 	var f := UiKit.font(800)
-	ci.draw_string(f, Vector2(24, 34), "ЦЕЛИ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Palette.INK_SOFT)
+	ci.draw_string(f, Vector2(24, 34), Loc.t("ЦЕЛИ"), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Palette.INK_SOFT)
 
 
 ## Значок ходов: две запечённые версии (синяя / красная при ≤5 ходах).
@@ -448,19 +448,19 @@ func _on_booster_pressed(id: String) -> void:
 	if board == null or finished:
 		return
 	if not Game.is_booster_unlocked(id):
-		toast("Откроется на уровне %d" % Game.booster_unlock_level(id))
+		toast(Loc.t("Откроется на уровне %d") % Game.booster_unlock_level(id))
 		return
 	if active_booster == id:
 		board.call("cancel_booster")
 		_set_booster_mode("")
 		return
 	if Game.booster_count(id) <= 0:
-		toast("Бустеры есть в сундуках и ежедневных наградах")
+		toast(Loc.t("Бустеры есть в сундуках и ежедневных наградах"))
 		return
 	if active_booster != "":
 		board.call("cancel_booster")
 	if bool(board.get("busy")):
-		toast("Подожди, пока фигурки упадут")
+		toast(Loc.t("Подожди, пока фигурки упадут"))
 		return
 	_set_booster_mode(id)
 	board.call("begin_booster", id)
@@ -472,7 +472,7 @@ func _set_booster_mode(id: String) -> void:
 	if id == "" or id == "shuffle":
 		_hint_pill.visible = false
 		return
-	var hints := {"hammer": "Молоток: выбери фигурку", "rake": "Грабли: выбери ряд", "pitchfork": "Вилы: выбери колонку"}
+	var hints := {"hammer": Loc.t("Молоток: выбери фигурку"), "rake": Loc.t("Грабли: выбери ряд"), "pitchfork": Loc.t("Вилы: выбери колонку")}
 	_hint_label.text = String(hints.get(id, ""))
 	_hint_pill.visible = true
 	_layout()

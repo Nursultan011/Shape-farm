@@ -580,12 +580,12 @@ func _draw_banner(ci: CanvasItem, z: int) -> void:
 	Ribbon.draw_ribbon(ci, r, (zc["accent"] as Color).darkened(0.05))
 	var f := UiKit.font(900)
 	var fs := 34
-	var t := String(zc["name"])
+	var t := Loc.t(String(zc["name"]))
 	var ts := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 	var pos := Vector2(size.x * 0.5 - ts.x * 0.5, y + fs * 0.33)
 	ci.draw_string_outline(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 9, Icons.OL)
 	ci.draw_string(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
-	var sub := "Зона %d" % (z + 1)
+	var sub := Loc.t("Зона %d") % (z + 1)
 	var f2 := UiKit.font(800)
 	var ts2 := f2.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
 	var p2 := Vector2(size.x * 0.5 - ts2.x * 0.5, y - 44)
@@ -599,7 +599,7 @@ func _draw_top_sign(ci: CanvasItem) -> void:
 	UiKit.draw_round_rect(ci, r.grow(6), 30, Icons.OL)
 	UiKit.draw_round_rect(ci, r, 26, Color.WHITE)
 	var f := UiKit.font(800)
-	var t := "Скоро новые уровни!"
+	var t := Loc.t("Скоро новые уровни!")
 	var ts := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 26)
 	ci.draw_string(f, Vector2(p.x - ts.x * 0.5, p.y + 9), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Palette.INK)
 
@@ -617,12 +617,12 @@ static func difficulty_color(diff: String, bonus: bool) -> Color:
 
 static func difficulty_text(diff: String, bonus: bool) -> String:
 	if bonus:
-		return "Бонус"
+		return Loc.t("Бонус")
 	match diff:
 		"hard":
-			return "Сложный"
+			return Loc.t("Сложный")
 		"super_hard":
-			return "Очень сложный"
+			return Loc.t("Очень сложный")
 	return ""
 
 

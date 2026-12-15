@@ -6,7 +6,7 @@ var _list: VBoxContainer
 
 
 func _init() -> void:
-	title = "Достижения"
+	title = Loc.t("Достижения")
 	ribbon_color = Color("#3fa9ff")
 	close_on_dim = true
 	panel_width = 660.0
@@ -17,7 +17,7 @@ func _build() -> void:
 	for a in Game.ACHIEVEMENTS:
 		if Game.achievement_status(String(a["id"])) != "":
 			done += 1
-	add_text("Выполнено: %d из %d" % [done, Game.ACHIEVEMENTS.size()], 24, Palette.INK_SOFT)
+	add_text(Loc.t("Выполнено: %d из %d") % [done, Game.ACHIEVEMENTS.size()], 24, Palette.INK_SOFT)
 	var sc := ScrollContainer.new()
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var vh := get_viewport_rect().size.y
@@ -61,10 +61,10 @@ func _row(a: Dictionary) -> Control:
 	h.add_child(ic)
 	var v := UiKit.vbox(2)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var n := UiKit.ink_label(String(a["name"]), 26, Palette.INK)
+	var n := UiKit.ink_label(Loc.t(String(a["name"])), 26, Palette.INK)
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	v.add_child(n)
-	var d := UiKit.ink_label(String(a["desc"]), 18, Palette.INK_SOFT, true)
+	var d := UiKit.ink_label(Loc.t(String(a["desc"])), 18, Palette.INK_SOFT, true)
 	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	v.add_child(d)
 	if status == "":

@@ -7,7 +7,7 @@ var coins := 0
 
 
 func _init(t: String = "Подарок!", msg: String = "", c: int = 0) -> void:
-	title = t
+	title = Loc.t(t)
 	message = msg
 	coins = c
 	ribbon_color = Color("#ff5c9a")
@@ -23,7 +23,7 @@ func _build() -> void:
 		h.add_child(UiKit.icon("coin", 64))
 		h.add_child(UiKit.label("+" + UiKit.format_int(coins), 52))
 		content.add_child(h)
-	add_button("Забрать", "green", func() -> void: close("take"), "", 40, 104)
+	add_button(Loc.t("Забрать"), "green", func() -> void: close("take"), "", 40, 104)
 
 
 func _on_shown() -> void:

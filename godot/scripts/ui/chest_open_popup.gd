@@ -12,7 +12,7 @@ var take_button: ChunkyButton
 func _init(k: String = "level", r: Dictionary = {}) -> void:
 	kind = k
 	rewards = r
-	title = "Сундук уровней" if k == "level" else ("Звёздный сундук" if k == "star" else "Подарок!")
+	title = Loc.t("Сундук уровней") if k == "level" else (Loc.t("Звёздный сундук") if k == "star" else Loc.t("Подарок!"))
 	ribbon_color = Color("#ff9f1c")
 	closable = false
 
@@ -31,7 +31,7 @@ func _build() -> void:
 	_rewards_box = UiKit.hbox(18)
 	_rewards_box.custom_minimum_size = Vector2(0, 120)
 	content.add_child(_rewards_box)
-	take_button = add_button("Забрать", "green", func() -> void: close("take"), "", 40, 104)
+	take_button = add_button(Loc.t("Забрать"), "green", func() -> void: close("take"), "", 40, 104)
 	take_button.modulate.a = 0.0
 	take_button.disabled = true
 

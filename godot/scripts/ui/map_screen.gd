@@ -69,7 +69,7 @@ func refresh() -> void:
 	UiKit.set_pill_text(streak_pill, "x%d" % Game.streak_tier(Game.streak) if Game.streak > 0 else "0")
 	streak_pill.modulate = Color.WHITE if Game.streak > 0 else Color(1, 1, 1, 0.75)
 	var cur := Game.current_level()
-	play_button.set_text_value("Уровень %d" % cur)
+	play_button.set_text_value(Loc.t("Уровень %d") % cur)
 	var daily_btn: ChunkyButton = bottom_buttons["daily"]
 	daily_btn.set_badge("!" if Game.can_claim_daily() else "")
 	var chest_btn: ChunkyButton = bottom_buttons["chests"]
@@ -144,7 +144,7 @@ func _build_bottom_bar() -> void:
 	UiKit.full_rect(v)
 	v.offset_bottom = -14
 	v.alignment = BoxContainer.ALIGNMENT_END
-	play_button = UiKit.button("Уровень 1", "green", 44, "play", Vector2(400, 112))
+	play_button = UiKit.button(Loc.t("Уровень 1"), "green", 44, "play", Vector2(400, 112))
 	play_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	play_button.pressed.connect(func() -> void: level_pressed.emit(Game.current_level()))
 	v.add_child(play_button)
@@ -152,8 +152,8 @@ func _build_bottom_bar() -> void:
 	v.add_child(h)
 	_bottom_v = v
 	_bottom_h = h
-	var defs := [["farm", "barn", "Ферма", "orange"], ["daily", "calendar", "Награды", "pink"], ["chests", "chest", "Сундуки", "purple"],
-		["achievements", "trophy", "Успехи", "blue"], ["settings", "gear", "Опции", "grey"]]
+	var defs := [["farm", "barn", Loc.t("Ферма"), "orange"], ["daily", "calendar", Loc.t("Награды"), "pink"], ["chests", "chest", Loc.t("Сундуки"), "purple"],
+		["achievements", "trophy", Loc.t("Успехи"), "blue"], ["settings", "gear", Loc.t("Опции"), "grey"]]
 	for d in defs:
 		var col := UiKit.vbox(0)
 		var b := ChunkyButton.new()

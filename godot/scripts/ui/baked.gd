@@ -102,6 +102,13 @@ static func _finalize(fk: String, key: String, vt: Texture2D) -> void:
 			(o as CanvasItem).queue_redraw()
 
 
+## Забыть все готовые копии (кэш ArtCache сброшен не из-за плотности, а, например, из-за языка).
+static func reset() -> void:
+	_final.clear()
+	_pending.clear()
+	_users.clear()
+
+
 ## Число готовых копий (для профилировщика).
 static func final_count() -> int:
 	return _final.size()

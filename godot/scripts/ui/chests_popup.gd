@@ -6,15 +6,15 @@ signal open_requested(kind: String)
 
 
 func _init() -> void:
-	title = "Сундуки"
+	title = Loc.t("Сундуки")
 	ribbon_color = Color("#a65bff")
 	close_on_dim = true
 
 
 func _build() -> void:
-	add_text("Проходи уровни и собирай звёзды — сундуки полны монет и бустеров!", 22, Palette.INK_SOFT)
-	content.add_child(_row("level", "Сундук уровней", "за каждые 10 пройденных уровней", Color("#ff9f1c")))
-	content.add_child(_row("star", "Звёздный сундук", "за каждые 30 звёзд", Color("#ffc21f")))
+	add_text(Loc.t("Проходи уровни и собирай звёзды — сундуки полны монет и бустеров!"), 22, Palette.INK_SOFT)
+	content.add_child(_row("level", Loc.t("Сундук уровней"), Loc.t("за каждые 10 пройденных уровней"), Color("#ff9f1c")))
+	content.add_child(_row("star", Loc.t("Звёздный сундук"), Loc.t("за каждые 30 звёзд"), Color("#ffc21f")))
 
 
 func _row(kind: String, t: String, sub: String, col: Color) -> Control:
@@ -42,9 +42,9 @@ func _row(kind: String, t: String, sub: String, col: Color) -> Control:
 	bar.custom_minimum_size = Vector2(300, 36)
 	v.add_child(bar)
 	if ready > 0:
-		bar.text_override = "Готов: %d" % ready
+		bar.text_override = Loc.t("Готов: %d") % ready
 		bar.set_value(float(prog["goal"]), false)
-		var b := UiKit.button("Открыть", "green", 28, "", Vector2(0, 76))
+		var b := UiKit.button(Loc.t("Открыть"), "green", 28, "", Vector2(0, 76))
 		b.name = "Open_" + kind
 		b.pressed.connect(func() -> void:
 			open_requested.emit(kind)

@@ -69,7 +69,7 @@ func refresh() -> void:
 
 
 func _name_size() -> Vector2:
-	return UiKit.font(800).get_string_size(String(Game.BUILDINGS[index]["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22)
+	return UiKit.font(800).get_string_size(Loc.t(String(Game.BUILDINGS[index]["name"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 22)
 
 
 func _process(delta: float) -> void:
@@ -89,7 +89,7 @@ func _draw_plate() -> void:
 
 
 func _plate_art(ci: CanvasItem, sz: Vector2, stage: int) -> void:
-	var name_t := String(Game.BUILDINGS[index]["name"])
+	var name_t := Loc.t(String(Game.BUILDINGS[index]["name"]))
 	var f := UiKit.font(800)
 	var fs := 22
 	var ts := f.get_string_size(name_t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)

@@ -1118,7 +1118,7 @@ func _run_finale() -> void:
 	var has_specials := logic.count_specials() > 0
 	if moves_before > 0 or has_specials:
 		_in_finale = true
-		_fx.praise(Vector2(cols, rows) * cell_size * 0.5, "Урожай!", Color("#ff8a1f"), 1.3, 1.35)
+		_fx.praise(Vector2(cols, rows) * cell_size * 0.5, Loc.t("Урожай!"), Color("#ff8a1f"), 1.3, 1.35)
 		sfx.emit("finale_tick", 0.8)
 		_shake(4.0, 0.2)
 		await _wait(1.0)
@@ -1143,7 +1143,7 @@ func _praise_for_move() -> void:
 	if lvl <= 0 or _in_finale:
 		return
 	var center := Vector2(cols, rows) * cell_size * 0.5
-	_fx.praise(center, PRAISE_WORDS[lvl], PRAISE_COLORS[lvl], 1.15, 0.85 + 0.08 * lvl)
+	_fx.praise(center, Loc.t(PRAISE_WORDS[lvl]), PRAISE_COLORS[lvl], 1.15, 0.85 + 0.08 * lvl)
 	if lvl >= 3:
 		_shake(5.0, 0.2)
 	cascade_praise.emit(lvl, to_global(center))
@@ -1637,7 +1637,7 @@ func _anim_carrot(step: Dictionary) -> void:
 func _anim_shuffle(step: Dictionary) -> void:
 	var grid: Array = step.get("colors", [])
 	sfx.emit("shuffle", 1.0)
-	_fx.praise(Vector2(cols, rows) * cell_size * 0.5, "Перемешиваем!", Color("#3d8bff"), 1.0, 0.7)
+	_fx.praise(Vector2(cols, rows) * cell_size * 0.5, Loc.t("Перемешиваем!"), Color("#3d8bff"), 1.0, 0.7)
 	for c in cols:
 		for r in rows:
 			var p := _piece_at(Vector2i(c, r))

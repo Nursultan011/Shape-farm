@@ -2,6 +2,7 @@ extends Control
 ## Главная сцена: менеджер экранов (карта / уровень / ферма), попапы, тосты, обработка Bridge.
 ## Первый запуск сразу открывает уровень 1 с обучением; дальше — карта.
 
+const LanguagePopup := preload("res://scripts/ui/language_popup.gd")
 const POPUP_LAYER := 10
 const FX_LAYER := 20
 
@@ -61,11 +62,38 @@ func _ready() -> void:
 	_toast_box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	Bridge.message_received.connect(_on_bridge)
 	Game.achievement_unlocked.connect(_on_achievement)
+	if Game.needs_language_choice():
+		_ask_language()
+	else:
+		_start()
+
+
+## Обычный старт: новичок сразу попадает на уровень 1, остальные — на карту.
+func _start() -> void:
 	if Game.is_fresh() and Game.welcome_gift <= 0:
 		start_level(1, [], true)
 	else:
 		show_map()
 		_show_welcome_gift()
+
+
+## Первый запуск: логотип и выбор языка, затем обычный старт.
+func _ask_language() -> void:
+	var p := LanguagePopup.new()
+	p.chosen.connect(func(code: String) -> void: Game.set_language(code))
+	p.closed.connect(func(_r: Variant) -> void: _start())
+	show_popup(p)
+
+
+## Смена языка из настроек: тексты запечены в текстуры и уже построенные экраны,
+## поэтому сбрасываем кэш и пересобираем карту.
+func change_language(code: String) -> void:
+	if code == Loc.lang and String(Game.setting("lang")) == code:
+		return
+	Game.set_language(code)
+	ArtCache.invalidate()
+	show_map()
+	open_settings()
 
 
 # =====================================================================
@@ -140,7 +168,7 @@ func set_sky_zone(z: int) -> void:
 
 func open_level_start(n: int) -> void:
 	if not Game.is_unlocked(n):
-		toast("Сначала пройди уровень %d" % Game.current_level())
+		toast(Loc.t("Сначала пройди уровень %d") % Game.current_level())
 		Sfx.play("bad")
 		return
 	var unlocks := Game.grant_unlocks_for(n)
@@ -182,9 +210,9 @@ func start_level(n: int, selected: Array = [], use_help: bool = true) -> void:
 	sky.set_zone(Game.zone_of(n))
 	Bridge.send("level_start", {"level": n})
 	if not (prep.get("streak_gifts", []) as Array).is_empty():
-		toast("Подарок за серию побед уже на поле!")
+		toast(Loc.t("Подарок за серию побед уже на поле!"))
 	if int(prep.get("extra_moves", 0)) > 0:
-		toast("Помощь фермера: +%d хода!" % int(prep["extra_moves"]))
+		toast(Loc.t("Помощь фермера: +%d хода!") % int(prep["extra_moves"]))
 
 
 ## Мгновенный рестарт: без экранов и без повторного списания пре-бустеров
@@ -327,7 +355,7 @@ func open_chests() -> void:
 func open_chest(kind: String) -> void:
 	var rewards := Game.open_chest(kind)
 	if rewards.is_empty():
-		toast("Сундук ещё не готов")
+		toast(Loc.t("Сундук ещё не готов"))
 		return
 	var cp := ChestOpenPopup.new(kind, rewards)
 	cp.closed.connect(func(_r: Variant) -> void: _refresh_map())
@@ -342,9 +370,10 @@ func open_achievements() -> void:
 
 func open_settings() -> SettingsPopup:
 	var p := SettingsPopup.new()
+	p.language_picked.connect(change_language)
 	p.reset_confirmed.connect(func() -> void:
 		Game.reset()
-		toast("Прогресс сброшен")
+		toast(Loc.t("Прогресс сброшен"))
 		show_map(1))
 	show_popup(p)
 	return p
@@ -359,7 +388,7 @@ func _show_welcome_gift() -> void:
 	if Game.welcome_gift <= 0:
 		return
 	var amount := Game.welcome_gift
-	var p := GiftPopup.new("С возвращением!", "Shape Farm теперь — весёлая головоломка «три в ряд»! Твои монеты из старой фермы превратились в подарок.", amount)
+	var p := GiftPopup.new(Loc.t("С возвращением!"), Loc.t("Shape Farm теперь — весёлая головоломка «три в ряд»! Твои монеты из старой фермы превратились в подарок."), amount)
 	p.closed.connect(func(_r: Variant) -> void: Game.claim_welcome_gift())
 	show_popup(p)
 
@@ -391,7 +420,7 @@ func toast(text: String) -> void:
 func _on_achievement(id: String) -> void:
 	for a in Game.ACHIEVEMENTS:
 		if String(a["id"]) == id:
-			toast("Достижение: «%s»!" % String(a["name"]))
+			toast(Loc.t("Достижение: «%s»!") % Loc.t(String(a["name"])))
 			Sfx.play("unlock")
 			return
 
@@ -403,7 +432,7 @@ func _on_bridge(msg: Dictionary) -> void:
 			if Game.is_unlocked(n):
 				start_level(n)
 			else:
-				toast("Уровень %d пока закрыт" % n)
+				toast(Loc.t("Уровень %d пока закрыт") % n)
 		"reset":
 			close_all_popups()
 			show_map(1)
