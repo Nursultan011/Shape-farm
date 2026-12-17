@@ -123,8 +123,34 @@ GODOT_BIN=/Applications/Godot45.app/Contents/MacOS/Godot npm run pck
 cd ios && pod install && cd .. && npx react-native run-ios --device
 ```
 
-Один ручной шаг: в Xcode перетащи `app/assets/project.godot` в проект (Copy Bundle Resources).
+`app/assets/project.godot` уже подключён в Xcode-проекте (Copy Bundle Resources); `npm run pck` кладёт его туда вместе с `game.pck`.
+Bundle id — `dezn.group.shapefarm`.
+
+**Не обновляй React Native выше 0.81.x, пока не выйдет react-native-godot, собранный под новую версию.**
+Нативная часть react-native-godot 0.0.13 поставляется готовым бинарником, собранным под React Native 0.81.
+В 0.82+ поменялся двоичный интерфейс JSI-рантайма (`jsi::IRuntime`, новые перегрузки `hasProperty`), и бинарник
+вызывает не те методы: приложение падает сразу при запуске в `RNGodotAABB::exportAABB`
+(EXC_BAD_ACCESS, краш в TestFlight на сборке 1.0.11 (12) с React Native 0.88.1).
+`SceneDelegate.swift` создаёт окно вручную: iOS 27 требует UIScene, а RN 0.81 сам из сцены не стартует.
+После смены версии: `rm -rf node_modules ios/Pods ios/build && npm install && cd ios && pod install`.
+
 Проверка: `npm run typecheck && npm test`.
+
+### TestFlight через GitHub Actions
+
+Workflow `.github/workflows/testflight.yml` собирает `game.pck`, ставит поды, архивирует приложение и выгружает его в App Store Connect.
+Запуск: Actions → TestFlight → Run workflow (версия и номер сборки; по умолчанию номер = номер запуска + 12) или пуш тега `v1.0.12`.
+
+Нужны секреты репозитория (Settings → Secrets and variables → Actions):
+
+| Секрет | Что это |
+|---|---|
+| `APPLE_TEAM_ID` | Team ID из developer.apple.com |
+| `ASC_KEY_ID` | Key ID ключа App Store Connect API |
+| `ASC_ISSUER_ID` | Issuer ID (App Store Connect → Users and Access → Integrations) |
+| `ASC_PRIVATE_KEY` | содержимое файла `AuthKey_XXXX.p8` |
+
+Ключу нужна роль Admin: подпись автоматическая, Xcode сам берёт сертификат и профиль у Apple.
 
 ### Протокол Godot ↔ RN
 

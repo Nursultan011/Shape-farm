@@ -1,0 +1,206 @@
+# Сборка iOS и выгрузка в TestFlight.
+#
+# Запуск: вкладка Actions → TestFlight → Run workflow (можно указать версию и номер сборки)
+# или пуш тега вида v1.0.12 (версия берётся из тега).
+#
+# Секреты репозитория (Settings → Secrets and variables → Actions):
+#   APPLE_TEAM_ID               — Team ID из developer.apple.com (10 символов)
+#   ASC_KEY_ID                  — Key ID ключа App Store Connect API
+#   ASC_ISSUER_ID               — Issuer ID (App Store Connect → Users and Access → Integrations)
+#   ASC_PRIVATE_KEY             — содержимое файла AuthKey_XXXX.p8 целиком
+# Ключу нужна роль Admin: подпись автоматическая, сертификат и профиль Xcode берёт из облака Apple.
+
+name: TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Версия приложения (CFBundleShortVersionString)
+        required: true
+        default: "1.0.12"
+      build_number:
+        description: Номер сборки (пусто — номер запуска + 12)
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: 4.5.1
+  SCHEME: ShapeFarm
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: app
+
+      - name: Версия и номер сборки
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD: ${{ inputs.build_number }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$INPUT_VERSION"
+          fi
+          BUILD="${INPUT_BUILD:-$((GITHUB_RUN_NUMBER + 12))}"
+          if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then echo "::error::Плохая версия: $VERSION"; exit 1; fi
+          if ! [[ "$BUILD" =~ ^[0-9]+$ ]]; then echo "::error::Плохой номер сборки: $BUILD"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "### Shape Farm $VERSION ($BUILD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Проверка секретов
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          missing=""
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then echo "::error::Не заданы секреты:$missing"; exit 1; fi
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Типы и тесты
+        run: npm run typecheck && npm test -- --ci
+
+      - name: Godot ${{ env.GODOT_VERSION }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+          unzip -q godot.zip
+          echo "GODOT_BIN=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+
+      - name: Сборка game.pck
+        run: |
+          npm run pck
+          test -s assets/game.pck
+          test -s assets/project.godot
+
+      - name: CocoaPods
+        working-directory: app/ios
+        run: bundle exec pod install
+
+      - name: Ключ App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Вывод xcodebuild
+        run: |
+          # xcbeautify сокращает лог; если его нет на раннере, лог идёт как есть
+          echo 'pretty() { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }' > "$RUNNER_TEMP/pretty.sh"
+          echo "BASH_ENV=$RUNNER_TEMP/pretty.sh" >> "$GITHUB_ENV"
+
+      - name: Архив
+        working-directory: app/ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          BUILD: ${{ steps.ver.outputs.build }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -workspace ShapeFarm.xcworkspace \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/ShapeFarm.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            | tee "$RUNNER_TEMP/archive.log" | pretty
+
+      - name: Выгрузка в TestFlight
+        working-directory: app/ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/ShapeFarm.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            | tee "$RUNNER_TEMP/export.log" | pretty
+          echo "Сборка ${{ steps.ver.outputs.version }} (${{ steps.ver.outputs.build }}) отправлена в App Store Connect." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Логи при ошибке
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-logs
+          path: |
+            ${{ runner.temp }}/*.log
+            ~/Library/Logs/DiagnosticReports/*
+          if-no-files-found: ignore
+
+      - name: Удалить ключ
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8

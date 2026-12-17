@@ -3,8 +3,12 @@ import React_RCTAppDelegate
 import ReactAppDependencyProvider
 import UIKit
 
-class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate {
+// React Native 0.81 (версия, под которую собран react-native-godot 0.0.13) ещё не умеет
+// запускаться из UIScene сам, но окно для сцены можно создать вручную: iOS 27 требует
+// UIScene-жизненный цикл, поэтому SceneDelegate остаётся.
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+  var reactNativeDelegate: ReactNativeDelegate?
   var reactNativeFactory: RCTReactNativeFactory?
 
   func scene(
@@ -16,34 +20,42 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
       return
     }
 
-    dependencyProvider = RCTAppDependencyProvider()
-    reactNativeFactory = RCTReactNativeFactory(delegate: self)
+    let delegate = ReactNativeDelegate()
+    delegate.dependencyProvider = RCTAppDependencyProvider()
+    let factory = RCTReactNativeFactory(delegate: delegate)
+    reactNativeDelegate = delegate
+    reactNativeFactory = factory
+
     window = UIWindow(windowScene: windowScene)
-    
-    #if DEBUG
-    let devMenuConfiguration = RCTDevMenuConfiguration(
-      devMenuEnabled: true,
-      shakeGestureEnabled: true,
-      keyboardShortcutsEnabled: true
-    )
-    reactNativeFactory?.devMenuConfiguration = devMenuConfiguration
-    #endif
-    
-    reactNativeFactory?.startReactNative(
+    factory.startReactNative(
       withModuleName: "ShapeFarm",
       in: window,
-      connectionOptions: connectionOptions
+      launchOptions: nil
     )
 
-   
+    // Ссылки, с которыми приложение запустили (холодный старт).
+    if let url = connectionOptions.urlContexts.first?.url {
+      _ = RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
+    }
+    if let activity = connectionOptions.userActivities.first {
+      _ = RCTLinkingManager.application(UIApplication.shared, continue: activity, restorationHandler: { _ in })
+    }
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    RCTLinkingManager.scene(scene, openURLContexts: URLContexts)
+    for context in URLContexts {
+      _ = RCTLinkingManager.application(UIApplication.shared, open: context.url, options: [:])
+    }
   }
 
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-    RCTLinkingManager.scene(scene, continue: userActivity)
+    _ = RCTLinkingManager.application(UIApplication.shared, continue: userActivity, restorationHandler: { _ in })
+  }
+}
+
+class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
+  override func sourceURL(for bridge: RCTBridge) -> URL? {
+    self.bundleURL()
   }
 
   override func bundleURL() -> URL? {
