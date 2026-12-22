@@ -11,6 +11,7 @@ signal score_changed(score: int)
 signal goal_hit(goal_key: String, from_world: Vector2)
 signal cascade_praise(level: int, world_pos: Vector2)
 signal special_triggered(kind: String)
+signal pieces_cleared(counts: Dictionary)   ## {цвет: сколько} за один шаг
 signal booster_consumed(id: String)
 signal booster_cancelled(id: String)
 signal level_won(result: Dictionary)
@@ -1384,6 +1385,13 @@ func _anim_clear(step: Dictionary) -> void:
 	# убрать фигурки
 	var goal_left := collected.duplicate()
 	var max_d := 0.0
+	var cleared: Dictionary = {}
+	for entry: Dictionary in cells:
+		var ccol: int = entry["color"]
+		if ccol >= 0 and ccol < 6 and int(entry["special"]) != SP_RAINBOW:
+			cleared[ccol] = int(cleared.get(ccol, 0)) + 1
+	if not cleared.is_empty():
+		pieces_cleared.emit(cleared)
 	for entry: Dictionary in cells:
 		var cell: Vector2i = entry["cell"]
 		var p := _piece_at(cell)

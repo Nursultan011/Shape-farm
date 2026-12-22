@@ -10,6 +10,7 @@ signal profile_changed
 signal coins_changed(coins: int)
 signal boosters_changed
 signal settings_changed
+signal quest_completed(index: int)
 signal achievement_unlocked(id: String)
 signal reward_granted(kind: String, amount: int)
 
@@ -76,7 +77,70 @@ const BUILDINGS := [
 	{"id": "windmill", "name": "Ветряк"},
 	{"id": "fountain", "name": "Радужный фонтан"},
 ]
-const BUILDING_STAGES := 3
+## Дела на участках: что сделает каждая ступень (сами предметы — FarmLayout.STEPS).
+const BUILDING_STEPS := {
+	"barn": ["Построить амбар", "Посеять пшеницу", "Завести коровок", "Расширить амбар", "Посадить кукурузу и клумбу"],
+	"coop": ["Построить курятник", "Посадить клубнику", "Огородить птичий двор", "Расширить курятник", "Посадить капусту и клумбу"],
+	"mill": ["Построить мельницу", "Посадить подсолнухи", "Завести овечек", "Надстроить мельницу", "Засеять второе поле"],
+	"greenhouse": ["Построить теплицу", "Посадить тыквы", "Открыть ярмарочный прилавок", "Расширить теплицу", "Посадить морковку и клумбу"],
+	"apiary": ["Поставить пасеку", "Посадить лаванду", "Разбить цветущий луг", "Расширить пасеку", "Посадить подсолнухи для пчёл"],
+	"dairy": ["Построить сыроварню", "Вырастить волшебные грибы", "Завести молочных коров", "Расширить сыроварню", "Посадить лаванду и клумбу"],
+	"windmill": ["Построить ветряк", "Посадить зимнюю капусту", "Сделать снежный дворик", "Надстроить ветряк", "Украсить зимний уголок"],
+	"fountain": ["Построить фонтан", "Разбить цветник", "Сделать живой уголок", "Украсить фонтан", "Зажечь фонари"],
+}
+const BUILDING_STYLES := 3       ## сколько видов на выбор у каждой постройки
+const BUILDING_STAGES := 5
+const STAR_STAGES := 3          ## первые ступени покупаются за звёзды, остальные — за монеты
+
+## Постройки, которые раз в день дают подарок (собирается тапом на ферме, пропуск дня ничего не отнимает).
+const INCOME_BUILDINGS := ["coop", "greenhouse", "fountain"]
+const COOP_COINS := 30          ## × ступень
+const BARN_WIN_PCT := 5         ## × ступень: +% монет за победу
+const MILL_CHEST_COINS := 25    ## × ступень: + монеты в каждом сундуке, и ещё +1 бустер
+const DAIRY_QUEST_PCT := 10     ## × ступень: +% к наградам заданий
+const WINDMILL_SHOP_PCT := 4    ## × ступень: скидка в магазине
+
+## Магазин: цены бустеров в монетах.
+const SHOP_PRICES := {"hammer": 250, "rake": 350, "pitchfork": 350, "shuffle": 200, "rocket": 300, "bomb": 350, "rainbow": 500}
+
+## Украшения фермы (покупаются один раз за монеты, места на ферме — FarmWorld.SPOTS).
+const DECOR := [
+	{"id": "flowers", "name": "Клумбы", "price": 150},
+	{"id": "fence", "name": "Заборчик", "price": 250},
+	{"id": "bench", "name": "Скамейка", "price": 250},
+	{"id": "trees", "name": "Яблони", "price": 350},
+	{"id": "scarecrow", "name": "Пугало", "price": 350},
+	{"id": "sheep", "name": "Овечки", "price": 400},
+	{"id": "lanterns", "name": "Фонарики", "price": 400},
+	{"id": "pig", "name": "Поросёнок", "price": 450},
+	{"id": "well", "name": "Колодец", "price": 500},
+	{"id": "cow", "name": "Коровка", "price": 600},
+	{"id": "dog", "name": "Пёсик", "price": 700},
+	{"id": "pond", "name": "Пруд с утками", "price": 900},
+	{"id": "tractor", "name": "Трактор", "price": 1200},
+	{"id": "balloon", "name": "Воздушный шар", "price": 1600},
+	{"id": "rainbow_arc", "name": "Радуга в небе", "price": 2500},
+	{"id": "statue", "name": "Золотая звезда", "price": 4000},
+]
+
+## Ежедневные задания: три в день, одинаковые для даты. group — чтобы не повторялись похожие.
+const QUESTS_PER_DAY := 3
+const QUEST_CHEST_COINS := 200
+const QUEST_POOL := [
+	{"id": "win", "group": "win", "text": "Пройди уровни: %d", "icon": "trophy", "goals": [2, 3], "min_level": 1, "coins": 100},
+	{"id": "win3", "group": "win", "text": "Победы на 3 звезды: %d", "icon": "star", "goals": [1, 2], "min_level": 4, "coins": 120},
+	{"id": "c0", "group": "color", "text": "Собери сердечки: %d", "icon": "goal:c0", "goals": [60, 90], "min_level": 1, "coins": 80},
+	{"id": "c1", "group": "color", "text": "Собери синие квадраты: %d", "icon": "goal:c1", "goals": [60, 90], "min_level": 1, "coins": 80},
+	{"id": "c2", "group": "color", "text": "Собери листики: %d", "icon": "goal:c2", "goals": [60, 90], "min_level": 1, "coins": 80},
+	{"id": "c3", "group": "color", "text": "Собери жёлтые ромбы: %d", "icon": "goal:c3", "goals": [60, 90], "min_level": 1, "coins": 80},
+	{"id": "cascade", "group": "cascade", "text": "Сделай каскады: %d", "icon": "flame", "goals": [5, 8], "min_level": 1, "coins": 80},
+	{"id": "rocket", "group": "rocket", "text": "Запусти ракеты: %d", "icon": "rocket", "goals": [5, 8], "min_level": 4, "coins": 80},
+	{"id": "bomb", "group": "bomb", "text": "Взорви бомбы: %d", "icon": "bomb", "goals": [3, 5], "min_level": 5, "coins": 90},
+	{"id": "propeller", "group": "propeller", "text": "Запусти пропеллеры: %d", "icon": "propeller", "goals": [3, 5], "min_level": 6, "coins": 90},
+	{"id": "rainbow", "group": "rainbow", "text": "Взорви радужные шары: %d", "icon": "rainbow", "goals": [1, 2], "min_level": 8, "coins": 120},
+	{"id": "booster", "group": "booster", "text": "Используй бустеры: %d", "icon": "hammer", "goals": [1, 2], "min_level": 8, "coins": 80},
+	{"id": "combo", "group": "combo", "text": "Соедини супер-фигурки: %d", "icon": "shuffle", "goals": [1, 2], "min_level": 12, "coins": 120},
+]
 
 const ACHIEVEMENTS := [
 	{"id": "first_win", "name": "Первый урожай", "desc": "Пройди первый уровень", "stat": "wins", "goal": 1, "coins": 100},
@@ -111,6 +175,12 @@ var daily := {"next_day": 0, "last_date": "", "claims": 0}
 var chests_opened := {"level": 0, "star": 0}
 var farm := {}                 # building id -> stage 0..3
 var stars_spent := 0
+var decor := {}                # id украшения -> true
+var farm_styles := {}          # id постройки -> выбранный вид 0..2
+var farm_income := {}          # id постройки -> дата последнего сбора
+var bees := {"date": "", "used": 0}   # сколько пропеллеров пасека уже подарила сегодня
+var quests := {"date": "", "list": [], "chest": false}
+var today_override := ""       # тесты: подменить «сегодня»
 var settings := DEFAULT_SETTINGS.duplicate()
 var seen := {}                 # одноразовые флаги: туториалы, подсказки
 var welcome_gift := 0          # ожидающий подарок за старое сохранение
@@ -262,7 +332,10 @@ static func extra_moves_cost(times_bought: int) -> int:
 	return int(EXTRA_MOVES_COSTS[clampi(times_bought, 0, EXTRA_MOVES_COSTS.size() - 1)])
 
 
+## Цена следующей ступени: 0..2 — звёзды, 3..4 — монеты (см. building_next_currency).
 static func building_cost(index: int, stage: int) -> int:
+	if stage >= STAR_STAGES:
+		return (400 + 100 * index) * (stage - STAR_STAGES + 1)
 	return 1 + index + stage * 2
 
 
@@ -324,6 +397,7 @@ func consume_booster(id: String) -> bool:
 		return false
 	boosters[id] = booster_count(id) - 1
 	bump_stat("boosters_used")
+	quest_event("booster")
 	boosters_changed.emit()
 	_changed()
 	return true
@@ -392,12 +466,17 @@ func prepare_level(n: int, selected: Array, use_help: bool = true) -> Dictionary
 		if PRE_BOOSTERS.has(sid) and is_booster_unlocked(sid) and booster_count(sid) > 0:
 			boosters[sid] = booster_count(sid) - 1
 			bump_stat("boosters_used")
+			quest_event("booster")
 			pre.append(sid)
+	var bee_gift := propellers_left() > 0
+	if bee_gift:
+		bees = {"date": today(), "used": propellers_used() + 1}
+		pre.append("propeller")
 	var extra := FARMER_HELP_MOVES if (use_help and farmer_help_available(n)) else 0
 	seen["started"] = true
 	boosters_changed.emit()
 	_changed()
-	return {"pre_boosters": pre, "extra_moves": extra, "streak_gifts": gifts}
+	return {"pre_boosters": pre, "extra_moves": extra, "streak_gifts": gifts, "bee_gift": bee_gift}
 
 
 ## Победа. Возвращает сводку для экрана победы.
@@ -407,6 +486,8 @@ func record_win(n: int, stars: int, score: int) -> Dictionary:
 	var first := prev == 0
 	var data := level_data(n)
 	var reward := coin_reward(String(data.get("difficulty", "normal")), stars, first, is_bonus_level(data))
+	var barn_bonus := roundi(reward * barn_win_pct() / 100.0)
+	reward += barn_bonus
 	var level_chests_before := chests_available_count("level")
 	var star_chests_before := chests_available_count("star")
 	level_stars[str(n)] = maxi(prev, stars)
@@ -419,11 +500,14 @@ func record_win(n: int, stars: int, score: int) -> Dictionary:
 	stats["coins_earned"] = int(stats.get("coins_earned", 0)) + reward
 	coins_changed.emit(coins)
 	reward_granted.emit("level_win", reward)
+	quest_event("win")
+	if stars >= 3:
+		quest_event("win3")
 	_check_achievements()
 	_changed()
 	save_game()
 	return {
-		"level": n, "stars": stars, "prev_stars": prev, "score": score, "coins": reward,
+		"level": n, "stars": stars, "prev_stars": prev, "score": score, "coins": reward, "barn_bonus": barn_bonus,
 		"first": first, "streak": streak, "streak_tier": streak_tier(streak),
 		"level_chest_ready": chests_available_count("level") > level_chests_before,
 		"star_chest_ready": chests_available_count("star") > star_chests_before,
@@ -454,6 +538,17 @@ func bump_stat(key: String, amount: int = 1) -> void:
 func note_special(kind: String) -> void:
 	match kind:
 		"rocket_h", "rocket_v", "rocket":
+			quest_event("rocket")
+		"bomb", "propeller", "rainbow":
+			quest_event(kind)
+		"cross", "big_bomb", "mega", "rocket_bomb", "combo":
+			quest_event("combo")
+		_:
+			if kind.begins_with("rainbow"):
+				quest_event("rainbow")
+				quest_event("combo")
+	match kind:
+		"rocket_h", "rocket_v", "rocket":
 			bump_stat("rocket")
 		"bomb":
 			bump_stat("bomb")
@@ -470,7 +565,14 @@ func note_special(kind: String) -> void:
 	_check_achievements()
 
 
+## Собранные на поле фигурки: {цвет: количество}.
+func note_pieces(counts: Dictionary) -> void:
+	for c in counts.keys():
+		quest_event("c%d" % int(c), int(counts[c]))
+
+
 func note_cascade(level: int) -> void:
+	quest_event("cascade")
 	if level > int(stats.get("cascade_max", 0)):
 		stats["cascade_max"] = level
 		_check_achievements()
@@ -593,6 +695,11 @@ func open_chest(kind: String) -> Dictionary:
 		return {}
 	var count := int(chests_opened.get(kind, 0))
 	var rewards := chest_rewards(kind, count)
+	var mill := building_stage_by_id("mill")
+	if mill > 0:
+		rewards["coins"] = int(rewards.get("coins", 0)) + mill * MILL_CHEST_COINS
+		var extra := ALL_BOOSTERS[(count * 3 + (1 if kind == "star" else 0)) % ALL_BOOSTERS.size()]
+		rewards[extra] = int(rewards.get(extra, 0)) + 1
 	chests_opened[kind] = count + 1
 	bump_stat("chests")
 	grant(rewards)
@@ -628,20 +735,334 @@ func building_unlocked(index: int) -> bool:
 
 
 func can_upgrade_building(index: int) -> bool:
-	return building_unlocked(index) and building_stage(index) < BUILDING_STAGES \
-		and stars_available() >= building_next_cost(index)
+	if not building_unlocked(index) or building_stage(index) >= BUILDING_STAGES:
+		return false
+	var have := stars_available() if building_next_currency(index) == "star" else coins
+	return have >= building_next_cost(index)
 
 
 func upgrade_building(index: int) -> bool:
 	if not can_upgrade_building(index):
 		return false
-	stars_spent += building_next_cost(index)
+	var cost := building_next_cost(index)
+	if building_next_currency(index) == "star":
+		stars_spent += cost
+	elif not spend_coins(cost):
+		return false
 	farm[String(BUILDINGS[index]["id"])] = building_stage(index) + 1
 	bump_stat("farm_upgrades")
 	_check_achievements()
 	_changed()
 	save_game()
 	return true
+
+
+## Название дела для ступени stage (1..5).
+func step_name(index: int, stage: int) -> String:
+	return String(BUILDING_STEPS[String(BUILDINGS[index]["id"])][clampi(stage, 1, BUILDING_STAGES) - 1])
+
+
+func building_style(index: int) -> int:
+	return clampi(int(farm_styles.get(String(BUILDINGS[index]["id"]), 0)), 0, BUILDING_STYLES - 1)
+
+
+## Вид постройки можно менять бесплатно и когда угодно.
+func set_building_style(index: int, style: int) -> void:
+	farm_styles[String(BUILDINGS[index]["id"])] = clampi(style, 0, BUILDING_STYLES - 1)
+	_changed()
+
+
+func building_next_currency(index: int) -> String:
+	return "star" if building_stage(index) < STAR_STAGES else "coin"
+
+
+func building_index(id: String) -> int:
+	for i in BUILDINGS.size():
+		if String(BUILDINGS[i]["id"]) == id:
+			return i
+	return -1
+
+
+func building_stage_by_id(id: String) -> int:
+	return int(farm.get(id, 0))
+
+
+# ---------- бонусы построек ----------
+
+func barn_win_pct() -> int:
+	return building_stage_by_id("barn") * BARN_WIN_PCT
+
+
+func quest_bonus_pct() -> int:
+	return building_stage_by_id("dairy") * DAIRY_QUEST_PCT
+
+
+func shop_discount_pct() -> int:
+	return building_stage_by_id("windmill") * WINDMILL_SHOP_PCT
+
+
+func propellers_used() -> int:
+	return int(bees.get("used", 0)) if String(bees.get("date", "")) == today() else 0
+
+
+## Сколько пропеллеров пасека ещё подарит сегодня (по одному на старт уровня).
+func propellers_left() -> int:
+	return maxi(0, building_stage_by_id("apiary") - propellers_used())
+
+
+## Что даёт постройка на ступени stage (для окна постройки).
+func building_bonus_text(index: int, stage: int) -> String:
+	if stage <= 0:
+		return Loc.t("Пока ничего — построй её!")
+	var amount := gift_count(stage)
+	match String(BUILDINGS[index]["id"]):
+		"barn": return Loc.t("+%d%% монет за каждую победу") % (stage * BARN_WIN_PCT)
+		"coop": return Loc.t("%d монет каждый день") % (stage * COOP_COINS)
+		"mill": return Loc.t("+1 бустер и +%d монет в каждом сундуке") % (stage * MILL_CHEST_COINS)
+		"greenhouse": return Loc.t("Бустеры для уровня каждый день: %d") % amount
+		"apiary": return Loc.t("Пропеллер на старте, раз в день: %d") % stage
+		"dairy": return Loc.t("+%d%% к наградам за задания") % (stage * DAIRY_QUEST_PCT)
+		"windmill": return Loc.t("Скидка в магазине: %d%%") % (stage * WINDMILL_SHOP_PCT)
+		"fountain": return Loc.t("Стартовые бустеры каждый день: %d") % amount
+	return ""
+
+
+static func gift_count(stage: int) -> int:
+	return 2 if stage >= 4 else 1
+
+
+# ---------- ежедневный сбор ----------
+
+func today() -> String:
+	return today_override if today_override != "" else today_string()
+
+
+## Номер дня — чтобы подарки построек чередовались.
+func _day_number() -> int:
+	return int(Time.get_unix_time_from_datetime_string(today() + "T00:00:00") / 86400.0)
+
+
+func income_ready(index: int) -> bool:
+	var id := String(BUILDINGS[index]["id"])
+	return id in INCOME_BUILDINGS and building_stage(index) > 0 and String(farm_income.get(id, "")) != today()
+
+
+func income_ready_count() -> int:
+	var n := 0
+	for i in BUILDINGS.size():
+		if income_ready(i):
+			n += 1
+	return n
+
+
+## Подарок постройки на сегодня.
+func income_of(index: int) -> Dictionary:
+	var st := building_stage(index)
+	if st <= 0:
+		return {}
+	match String(BUILDINGS[index]["id"]):
+		"coop":
+			return {"coins": st * COOP_COINS}
+		"greenhouse":
+			return {BOOSTERS[posmod(_day_number(), BOOSTERS.size())]: gift_count(st)}
+		"fountain":
+			return {PRE_BOOSTERS[posmod(_day_number(), PRE_BOOSTERS.size())]: gift_count(st)}
+	return {}
+
+
+func collect_income(index: int) -> Dictionary:
+	if not income_ready(index):
+		return {}
+	var rewards := income_of(index)
+	farm_income[String(BUILDINGS[index]["id"])] = today()
+	grant(rewards)
+	_changed()
+	save_game()
+	return rewards
+
+
+# =====================================================================
+# Магазин и украшения
+# =====================================================================
+
+## Цена со скидкой Ветряка, округлённая до 5 монет.
+func shop_price(base: int) -> int:
+	return int(ceil(base * (100 - shop_discount_pct()) / 500.0)) * 5
+
+
+func buy_booster(id: String) -> bool:
+	if not SHOP_PRICES.has(id) or not is_booster_unlocked(id):
+		return false
+	if not spend_coins(shop_price(int(SHOP_PRICES[id]))):
+		return false
+	add_booster(id, 1)
+	save_game()
+	return true
+
+
+func has_decor(id: String) -> bool:
+	return bool(decor.get(id, false))
+
+
+func buy_decor(id: String) -> bool:
+	if has_decor(id):
+		return false
+	for it in DECOR:
+		if String(it["id"]) == id:
+			if not spend_coins(shop_price(int(it["price"]))):
+				return false
+			decor[id] = true
+			_changed()
+			save_game()
+			return true
+	return false
+
+
+# =====================================================================
+# Ежедневные задания
+# =====================================================================
+
+static func quest_def(id: String) -> Dictionary:
+	for q in QUEST_POOL:
+		if String(q["id"]) == id:
+			return q
+	return {}
+
+
+func _read_quests(d: Dictionary) -> Dictionary:
+	var out := {"date": _as_str(d.get("date", "")), "list": [], "chest": _as_bool(d.get("chest", false))}
+	var raw: Variant = d.get("list", [])
+	if raw is Array:
+		for e in raw:
+			var q := _as_dict(e)
+			var id := _as_str(q.get("id", ""))
+			var goal := _as_int(q.get("goal", 0))
+			if quest_def(id).is_empty() or goal <= 0:
+				continue
+			out["list"].append({"id": id, "goal": goal, "progress": clampi(_as_int(q.get("progress", 0)), 0, goal),
+				"claimed": _as_bool(q.get("claimed", false))})
+	if (out["list"] as Array).size() != QUESTS_PER_DAY:
+		return {"date": "", "list": [], "chest": false}
+	return out
+
+
+## Задания на сегодня. При смене дня выполненное, но не забранное, начисляется само.
+func ensure_quests() -> void:
+	var day := today()
+	if String(quests.get("date", "")) == day:
+		return
+	var leftover := {}
+	for i in (quests["list"] as Array).size():
+		if quest_done(i) and not bool(quests["list"][i]["claimed"]):
+			leftover["coins"] = int(leftover.get("coins", 0)) + quest_reward(i)
+	if quest_chest_ready():
+		for k in quest_chest_rewards().keys():
+			leftover[k] = int(leftover.get(k, 0)) + int(quest_chest_rewards()[k])
+	quests = {"date": day, "list": _make_quests(day), "chest": false}
+	if not leftover.is_empty():
+		grant(leftover)
+	queue_save()
+
+
+func _make_quests(day: String) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("quests:" + day)
+	var lvl := current_level()
+	var pool: Array = QUEST_POOL.filter(func(q: Dictionary) -> bool: return lvl >= int(q["min_level"]))
+	for i in range(pool.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp: Variant = pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
+	# первое задание всегда про победы, остальные — из разных групп
+	pool.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["group"] == "win" and b["group"] != "win")
+	var out: Array = []
+	var groups := {}
+	for q in pool:
+		if groups.has(q["group"]) or out.size() >= QUESTS_PER_DAY:
+			continue
+		groups[q["group"]] = true
+		var goals: Array = q["goals"]
+		var hard := lvl >= 15 and rng.randf() < 0.5
+		out.append({"id": q["id"], "goal": int(goals[1 if hard else 0]), "progress": 0, "claimed": false})
+	return out
+
+
+func quest_event(kind: String, amount: int = 1) -> void:
+	ensure_quests()
+	for i in (quests["list"] as Array).size():
+		var q: Dictionary = quests["list"][i]
+		if String(q["id"]) != kind or int(q["progress"]) >= int(q["goal"]):
+			continue
+		q["progress"] = mini(int(q["goal"]), int(q["progress"]) + amount)
+		if int(q["progress"]) >= int(q["goal"]):
+			quest_completed.emit(i)
+			queue_save()
+
+
+func quest_done(i: int) -> bool:
+	var q: Dictionary = quests["list"][i]
+	return int(q["progress"]) >= int(q["goal"])
+
+
+## Награда за задание с бонусом Сыроварни.
+func quest_reward(i: int) -> int:
+	return _with_quest_bonus(int(quest_def(String(quests["list"][i]["id"])).get("coins", 80)))
+
+
+func _with_quest_bonus(v: int) -> int:
+	return roundi(v * (100 + quest_bonus_pct()) / 100.0)
+
+
+func claim_quest(i: int) -> int:
+	if i < 0 or i >= (quests["list"] as Array).size() or not quest_done(i) or bool(quests["list"][i]["claimed"]):
+		return 0
+	var amount := quest_reward(i)
+	quests["list"][i]["claimed"] = true
+	bump_stat("quests_done")
+	add_coins(amount, "quest")
+	save_game()
+	return amount
+
+
+## Сундук дня: открыт, когда выполнены все три задания.
+func quest_chest_ready() -> bool:
+	var n := (quests["list"] as Array).size()
+	if n == 0 or bool(quests.get("chest", false)):
+		return false
+	for i in n:
+		if not quest_done(i):
+			return false
+	return true
+
+
+func quest_chest_rewards() -> Dictionary:
+	var out := {"coins": _with_quest_bonus(QUEST_CHEST_COINS)}
+	var open := ALL_BOOSTERS.filter(func(id: String) -> bool: return is_booster_unlocked(id))
+	if open.is_empty():
+		out["coins"] = int(out["coins"]) + 100
+	else:
+		out[open[posmod(hash("chest:" + String(quests["date"])), open.size())]] = 1
+	return out
+
+
+func claim_quest_chest() -> Dictionary:
+	if not quest_chest_ready():
+		return {}
+	var rewards := quest_chest_rewards()
+	quests["chest"] = true
+	grant(rewards)
+	save_game()
+	return rewards
+
+
+func quests_to_claim() -> int:
+	ensure_quests()
+	var n := 1 if quest_chest_ready() else 0
+	for i in (quests["list"] as Array).size():
+		if quest_done(i) and not bool(quests["list"][i]["claimed"]):
+			n += 1
+	return n
 
 
 func farm_upgrades_total() -> int:
@@ -743,6 +1164,11 @@ func _reset_state() -> void:
 	chests_opened = {"level": 0, "star": 0}
 	farm = {}
 	stars_spent = 0
+	decor = {}
+	farm_income = {}
+	farm_styles = {}
+	bees = {"date": "", "used": 0}
+	quests = {"date": "", "list": [], "chest": false}
 	seen = {}
 	welcome_gift = 0
 
@@ -763,6 +1189,11 @@ func to_save_dict() -> Dictionary:
 		"chests_opened": chests_opened,
 		"farm": farm,
 		"stars_spent": stars_spent,
+		"decor": decor,
+		"farm_income": farm_income,
+		"farm_styles": farm_styles,
+		"bees": bees,
+		"quests": quests,
 		"settings": settings,
 		"seen": seen,
 		"welcome_gift": welcome_gift,
@@ -872,6 +1303,18 @@ func from_save_dict(d: Dictionary) -> void:
 	chests_opened = {"level": maxi(0, _as_int(co.get("level", 0))), "star": maxi(0, _as_int(co.get("star", 0)))}
 	farm = _int_dict(d.get("farm", {}), 0, BUILDING_STAGES)
 	stars_spent = maxi(0, _as_int(d.get("stars_spent", 0)))
+	var owned := _bool_dict(d.get("decor", {}))
+	for it in DECOR:
+		if owned.has(String(it["id"])):
+			decor[String(it["id"])] = true
+	farm_styles = _int_dict(d.get("farm_styles", {}), 0, BUILDING_STYLES - 1)
+	var inc := _as_dict(d.get("farm_income", {}))
+	for id in INCOME_BUILDINGS:
+		if inc.has(id):
+			farm_income[id] = _as_str(inc[id])
+	var bd := _as_dict(d.get("bees", {}))
+	bees = {"date": _as_str(bd.get("date", "")), "used": maxi(0, _as_int(bd.get("used", 0)))}
+	quests = _read_quests(_as_dict(d.get("quests", {})))
 	settings = DEFAULT_SETTINGS.duplicate()
 	var st := _as_dict(d.get("settings", {}))
 	settings["sound"] = _as_bool(st.get("sound", true), true)

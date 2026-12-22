@@ -51,6 +51,8 @@ func _build() -> void:
 	_coins_label = UiKit.label("+0", 44)
 	ch.add_child(_coins_label)
 	content.add_child(ch)
+	if int(result.get("barn_bonus", 0)) > 0:
+		add_text(Loc.t("Амбар добавил: +%d") % int(result["barn_bonus"]), 20, Palette.INK_SOFT)
 	if bool(result.get("first", true)) == false:
 		add_text(Loc.t("Повторное прохождение"), 20, Palette.INK_SOFT)
 	# серия

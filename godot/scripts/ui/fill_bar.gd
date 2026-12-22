@@ -28,6 +28,7 @@ func set_value(v: float, animate: bool = true) -> void:
 func _process(delta: float) -> void:
 	if _shown < 0.0:
 		_shown = value
+		queue_redraw()
 	if absf(_shown - value) > 0.001:
 		_shown = move_toward(_shown, value, maxf(goal, 1.0) * delta * 1.2)
 		queue_redraw()

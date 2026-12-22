@@ -9,6 +9,8 @@ signal daily_pressed
 signal chests_pressed
 signal achievements_pressed
 signal settings_pressed
+signal shop_pressed
+signal quests_pressed
 
 var content: MapContent
 var marker: MapMarker
@@ -26,6 +28,7 @@ var stars_pill: PanelContainer
 var streak_pill: PanelContainer
 var play_button: ChunkyButton
 var bottom_buttons: Dictionary = {}
+var side_buttons: Dictionary = {}      ## магазин и задания (справа под верхней панелью)
 var _top_bar: Control
 var _bottom_bar: Control
 var _current_zone := -1
@@ -44,6 +47,7 @@ func _ready() -> void:
 	content.add_child(marker)
 	_build_top_bar()
 	_build_bottom_bar()
+	_build_side_bar()
 	resized.connect(_on_resized)
 	Game.profile_changed.connect(refresh)
 	_on_resized()
@@ -83,7 +87,13 @@ func refresh() -> void:
 	for i in Game.BUILDINGS.size():
 		if Game.can_upgrade_building(i):
 			can_build = true
-	farm_btn.set_badge("+" if can_build else "", Color("#35d05c"))
+	var gifts := Game.income_ready_count()
+	if gifts > 0:
+		farm_btn.set_badge(str(gifts))
+	else:
+		farm_btn.set_badge("+" if can_build else "", Color("#35d05c"))
+	var q := Game.quests_to_claim()
+	(side_buttons["quests"] as ChunkyButton).set_badge(str(q) if q > 0 else "")
 	content.refresh()
 	_place_marker()
 
@@ -168,6 +178,26 @@ func _build_bottom_bar() -> void:
 	await get_tree().process_frame
 	if is_instance_valid(play_button):
 		UiKit.pulse_forever(play_button, 1.05, 1.2)
+
+
+func _build_side_bar() -> void:
+	var v := UiKit.vbox(10)
+	add_child(v)
+	v.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	v.offset_left = -128
+	v.offset_right = -8
+	v.offset_top = 112
+	for d in [["quests", "quest", Loc.t("Задания"), "purple"], ["shop", "shop", Loc.t("Магазин"), "green"]]:
+		var col := UiKit.vbox(0)
+		var b := ChunkyButton.new()
+		b.setup("", String(d[3]), 28, String(d[1]), Vector2(96, 90))
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		col.add_child(b)
+		col.add_child(UiKit.label(String(d[2]), 20))
+		v.add_child(col)
+		side_buttons[String(d[0])] = b
+	(side_buttons["quests"] as ChunkyButton).pressed.connect(func() -> void: quests_pressed.emit())
+	(side_buttons["shop"] as ChunkyButton).pressed.connect(func() -> void: shop_pressed.emit())
 
 
 ## В альбомной ориентации кнопка «Уровень N» встаёт в один ряд с иконками — низ карты вдвое ниже.

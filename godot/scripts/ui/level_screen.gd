@@ -148,6 +148,9 @@ func _build_board() -> void:
 	_connect(board, "goal_hit", _on_goal_hit)
 	_connect(board, "cascade_praise", _on_cascade)
 	_connect(board, "special_triggered", _on_special)
+	_connect(board, "pieces_cleared", Game.note_pieces)
+	if not Game.boosters_changed.is_connected(_refresh_boosters):
+		Game.boosters_changed.connect(_refresh_boosters)
 	_connect(board, "booster_consumed", _on_booster_consumed)
 	_connect(board, "booster_cancelled", _on_booster_cancelled)
 	_connect(board, "level_won", _on_level_won)
@@ -455,7 +458,7 @@ func _on_booster_pressed(id: String) -> void:
 		_set_booster_mode("")
 		return
 	if Game.booster_count(id) <= 0:
-		toast(Loc.t("Бустеры есть в сундуках и ежедневных наградах"))
+		_offer_booster(id)
 		return
 	if active_booster != "":
 		board.call("cancel_booster")
@@ -464,6 +467,20 @@ func _on_booster_pressed(id: String) -> void:
 		return
 	_set_booster_mode(id)
 	board.call("begin_booster", id)
+
+
+## Бустеров не осталось: окно покупки за монеты (пока фигурки падают или уровень решён — не мешаем).
+func _offer_booster(id: String) -> void:
+	if bool(board.get("busy")):
+		toast(Loc.t("Подожди, пока фигурки упадут"))
+		return
+	var main := get_parent()
+	while main != null and not main.has_method("offer_booster"):
+		main = main.get_parent()
+	if main != null:
+		main.call("offer_booster", id)
+	else:
+		toast(Loc.t("Бустеры есть в сундуках и ежедневных наградах"))
 
 
 func _set_booster_mode(id: String) -> void:

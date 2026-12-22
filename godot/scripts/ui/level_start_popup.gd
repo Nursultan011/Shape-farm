@@ -70,14 +70,12 @@ func _build() -> void:
 		for id in Game.PRE_BOOSTERS:
 			var b := ChunkyButton.new()
 			b.setup("", "white", 30, id, Vector2(118, 112))
-			var cnt := Game.booster_count(id)
-			b.set_badge(str(cnt) if cnt > 0 else "0", Color("#3fa9ff") if cnt > 0 else Color("#857d99"))
-			if cnt <= 0:
-				b.modulate = Color(1, 1, 1, 0.55)
 			b.pressed.connect(_toggle_pre.bind(id))
 			ph.add_child(b)
 			_pre_buttons[id] = b
 		content.add_child(ph)
+		_refresh_pre()
+		Game.boosters_changed.connect(_refresh_pre)
 	else:
 		add_text(Loc.t("Бустеры на старт откроются на уровне %d") % Game.PRE_BOOSTER_UNLOCK, 22, Palette.INK_SOFT)
 	# Серия побед
@@ -122,9 +120,19 @@ func _update_moves() -> void:
 	l.text = Loc.t("Ходов: %d") % int(data.get("moves", 0)) + ("  (+%d)" % extra if extra > 0 else "")
 
 
+func _refresh_pre() -> void:
+	for id in _pre_buttons.keys():
+		var b: ChunkyButton = _pre_buttons[id]
+		var cnt := Game.booster_count(String(id))
+		b.set_badge(str(cnt) if cnt > 0 else "+", Color("#3fa9ff") if cnt > 0 else Color("#ff9f1c"))
+		b.modulate = Color(1, 1, 1, 1.0 if cnt > 0 else 0.65)
+
+
 func _toggle_pre(id: String) -> void:
 	var b: ChunkyButton = _pre_buttons[id]
 	if Game.booster_count(id) <= 0:
+		if main != null and main.has_method("offer_booster"):
+			main.call("offer_booster", id)
 		return
 	if selected.has(id):
 		selected.erase(id)

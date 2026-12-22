@@ -62,6 +62,7 @@ func _ready() -> void:
 	_toast_box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	Bridge.message_received.connect(_on_bridge)
 	Game.achievement_unlocked.connect(_on_achievement)
+	Game.quest_completed.connect(_on_quest_completed)
 	if Game.needs_language_choice():
 		_ask_language()
 	else:
@@ -140,6 +141,8 @@ func show_map(focus: int = -1, auto_open_next: bool = false) -> void:
 	m.chests_pressed.connect(open_chests)
 	m.achievements_pressed.connect(open_achievements)
 	m.settings_pressed.connect(open_settings)
+	m.shop_pressed.connect(open_shop)
+	m.quests_pressed.connect(open_quests)
 	if focus > 0:
 		m.focus_level(maxi(1, focus - 1), false)
 		m.call_deferred("focus_level", focus, true)
@@ -154,6 +157,10 @@ func open_farm() -> void:
 	var f := FarmScreen.new()
 	_swap_screen(f, "farm")
 	f.back_pressed.connect(func() -> void: show_map())
+	f.building_pressed.connect(open_building)
+	f.shop_pressed.connect(open_shop)
+	f.quests_pressed.connect(open_quests)
+	f.plans_pressed.connect(open_plans)
 	sky.set_zone(Game.zone_of(Game.current_level()))
 
 
@@ -213,6 +220,8 @@ func start_level(n: int, selected: Array = [], use_help: bool = true) -> void:
 		toast(Loc.t("Подарок за серию побед уже на поле!"))
 	if int(prep.get("extra_moves", 0)) > 0:
 		toast(Loc.t("Помощь фермера: +%d хода!") % int(prep["extra_moves"]))
+	if bool(prep.get("bee_gift", false)):
+		toast(Loc.t("Пчёлы с пасеки подарили пропеллер!"))
 
 
 ## Мгновенный рестарт: без экранов и без повторного списания пре-бустеров
@@ -368,6 +377,68 @@ func open_achievements() -> void:
 	show_popup(p)
 
 
+func open_quests() -> QuestsPopup:
+	var p := QuestsPopup.new()
+	p.chest_opened.connect(func(rewards: Dictionary) -> void:
+		var cp := ChestOpenPopup.new("quests", rewards)
+		cp.closed.connect(func(_r: Variant) -> void: _refresh_map())
+		show_popup(cp))
+	show_popup(p)
+	return p
+
+
+func open_shop(tab: String = "boosters") -> ShopPopup:
+	var p := ShopPopup.new(tab)
+	p.decor_bought.connect(_on_decor_bought)
+	show_popup(p)
+	return p
+
+
+## Купили украшение — сразу показываем, как оно появилось на ферме.
+func _on_decor_bought(id: String) -> void:
+	if farm_screen == null:
+		open_farm()
+	farm_screen.celebrate_decor.call_deferred(id)
+
+
+func open_plans() -> PlansPopup:
+	var p := PlansPopup.new()
+	p.step_chosen.connect(do_farm_step)
+	show_popup(p)
+	return p
+
+
+## Сделать дело из планов. Первую ступень и нехватку звёзд обсуждаем в окне постройки
+## (там выбирается вид), остальное выполняем сразу.
+func do_farm_step(i: int) -> void:
+	if Game.building_stage(i) > 0 and Game.upgrade_building(i):
+		if farm_screen != null:
+			farm_screen.celebrate_building(i)
+		return
+	if farm_screen != null:
+		farm_screen.focus_on(farm_screen.world.building_center(i))
+	open_building(i)
+
+
+func open_building(i: int) -> BuildingPopup:
+	var p := BuildingPopup.new(i)
+	p.upgraded.connect(func(idx: int) -> void:
+		if farm_screen != null:
+			farm_screen.celebrate_building(idx))
+	show_popup(p)
+	return p
+
+
+## Бустер закончился — предложить купить один (игра на это время замирает).
+func offer_booster(id: String) -> BoosterOfferPopup:
+	var p := BoosterOfferPopup.new(id)
+	if current == "level":
+		set_paused(true)
+		p.closed.connect(func(_r: Variant) -> void: set_paused(false))
+	show_popup(p)
+	return p
+
+
 func open_settings() -> SettingsPopup:
 	var p := SettingsPopup.new()
 	p.language_picked.connect(change_language)
@@ -423,6 +494,12 @@ func _on_achievement(id: String) -> void:
 			toast(Loc.t("Достижение: «%s»!") % Loc.t(String(a["name"])))
 			Sfx.play("unlock")
 			return
+
+
+func _on_quest_completed(i: int) -> void:
+	var q: Dictionary = Game.quests["list"][i]
+	toast(Loc.t("Задание выполнено: %s") % (Loc.t(String(Game.quest_def(String(q["id"]))["text"])) % int(q["goal"])))
+	Sfx.play("unlock")
 
 
 func _on_bridge(msg: Dictionary) -> void:

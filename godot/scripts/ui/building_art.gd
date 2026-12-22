@@ -1,6 +1,7 @@
 class_name BuildingArt
 extends RefCounted
 ## Процедурные иллюстрации построек фермы. 8 построек × стадии 0..3.
+## Стадии 4–5 (за монеты): гирлянда с огоньками, затем золотая звезда и второй флажок.
 ## Стадия 0 — «стройплощадка» (полупрозрачный силуэт и табличка), 1 — постройка,
 ## 2 — + забор, цветы и детали, 3 — + золотой флажок, гирлянда и сияние.
 ## Координаты: квадрат -50..50, земля на y = 44.
@@ -113,6 +114,12 @@ static func draw_top(ci: CanvasItem, index: int, stage: int) -> void:
 		_flowers(ci)
 	if stage >= 3:
 		_flag(ci, Vector2(36, -30))
+		if stage >= 4:
+			_garland(ci)
+		if stage >= 5:
+			_flag(ci, Vector2(-42, -30))
+			Icons.shape(ci, Icons.star_pts(Vector2(0, -55), 13, 6), Color("#ffd23f"), Color("#b86200"), 2.5)
+			ci.draw_colored_polygon(Icons.star_pts(Vector2(-0.5, -56), 8.6, 4), Color("#fff0a0"))
 		for p in [Vector2(-40, -36), Vector2(42, 8), Vector2(-30, 6)]:
 			ci.draw_colored_polygon(Icons.star_pts(p, 7, 2.5, 4, 0.0), Color(1, 1, 0.85, 0.95))
 
@@ -299,6 +306,20 @@ static func _flowers(ci: CanvasItem) -> void:
 			var a := TAU * k / 5.0
 			ci.draw_circle(p + Vector2(cos(a), sin(a)) * 3.5, 3.0, Palette.piece(i + 1).lightened(0.2))
 		ci.draw_circle(p, 2.2, Color("#ffd23f"))
+
+
+static func _garland(ci: CanvasItem) -> void:
+	for side in [-1.0, 1.0]:
+		ci.draw_line(Vector2(48 * side, 42), Vector2(48 * side, 2), OL, 4)
+		ci.draw_line(Vector2(48 * side, 42), Vector2(48 * side, 2), Color("#c98a4b"), 2)
+	var pts := PackedVector2Array()
+	for k in 17:
+		var x := -48.0 + k * 6.0
+		pts.append(Vector2(x, 22 - 20 * pow(absf(x) / 48.0, 2.0)))
+	ci.draw_polyline(pts, OL, 1.6, true)
+	for k in range(1, 16, 2):
+		ci.draw_circle(pts[k] + Vector2(0, 3), 4.2, OL)
+		ci.draw_circle(pts[k] + Vector2(0, 3), 3.1, Palette.piece((k / 2) % 6).lightened(0.25))
 
 
 static func _flag(ci: CanvasItem, p: Vector2) -> void:

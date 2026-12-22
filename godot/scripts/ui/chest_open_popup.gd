@@ -12,7 +12,7 @@ var take_button: ChunkyButton
 func _init(k: String = "level", r: Dictionary = {}) -> void:
 	kind = k
 	rewards = r
-	title = Loc.t("Сундук уровней") if k == "level" else (Loc.t("Звёздный сундук") if k == "star" else Loc.t("Подарок!"))
+	title = Loc.t("Сундук уровней") if k == "level" else (Loc.t("Звёздный сундук") if k == "star" else (Loc.t("Сундук заданий") if k == "quests" else Loc.t("Подарок!")))
 	ribbon_color = Color("#ff9f1c")
 	closable = false
 

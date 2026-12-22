@@ -353,6 +353,57 @@ func _run() -> void:
 	await _frames(5)
 	check(main.current == "farm", "экран фермы")
 	await _shot("11_farm", 20)
+	var fs: FarmScreen = main.farm_screen
+	main.open_building(1)
+	await _frames(3)
+	var bp := main.top_popup() as BuildingPopup
+	check(bp != null and bp.upgrade_button != null, "окно постройки с кнопкой улучшения")
+	Game.level_stars["900"] = 30
+	var st1 := Game.building_stage(1)
+	_press(bp.upgrade_button)
+	check(Game.building_stage(1) == st1 + 1, "улучшение из окна постройки")
+	main.close_all_popups()
+	Game.level_stars.erase("900")
+	check(Game.income_ready(1), "курятник готов отдать монеты")
+	var farm_coins := Game.coins
+	fs.world.refresh()
+	fs._tap(fs.world._bubbles[1].position + Vector2(20, 20))
+	check(Game.coins == farm_coins + Game.building_stage(1) * Game.COOP_COINS and not Game.income_ready(1), "пузырь собран тапом")
+	check((fs.world._zones[1]["nodes"] as Dictionary).size() == Game.building_stage(1), "на участке появилось всё, что положено по ступени")
+	var near := fs._zoom
+	fs.fly_to(FarmWorld.SIZE * 0.5, fs.min_zoom(), false)
+	check(fs.is_overview() and fs._zoom < near, "обзор всей фермы")
+	fs.focus_on(fs.world.building_center(0), false)
+	check(is_equal_approx(fs._zoom, near), "возврат к зоне")
+	for idx in 2:
+		var t := InputEventScreenTouch.new()
+		t.index = idx
+		t.pressed = true
+		t.position = Vector2(200 + idx * 200, 600)
+		fs._gui_input(t)
+	var dr := InputEventScreenDrag.new()
+	dr.index = 1
+	dr.position = Vector2(500, 600)
+	fs._gui_input(dr)
+	check(fs._zoom > near, "щипок приближает")
+	for idx in 2:
+		var t := InputEventScreenTouch.new()
+		t.index = idx
+		t.position = Vector2(300, 600)
+		fs._gui_input(t)
+	check(fs._touches.is_empty() and not fs._dragging and main.popup_count() == 0, "после щипка нет случайного тапа")
+	Game.coins = 2000
+	var shop: ShopPopup = main.open_shop("decor")
+	await _frames(3)
+	_press(shop.find_child("Decor_flowers", true, false) as BaseButton)
+	await _frames(20)
+	check(Game.has_decor("flowers") and Game.coins == 1850, "украшение куплено")
+	check(fs.world._decor_nodes.has("flowers"), "украшение появилось на ферме")
+	main.close_all_popups()
+	main.open_quests()
+	await _frames(3)
+	check(main.top_popup() is QuestsPopup, "окно заданий")
+	main.close_all_popups()
 
 	# --- достижения ---
 	print("[achievements]")

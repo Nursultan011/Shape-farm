@@ -6,6 +6,7 @@ extends Control
 
 var index := 0
 var _sprite: BuildingSprite
+var _view: BuildingView          ## готовая постройка — тот же рисунок, что на ферме
 var _plate: Control
 var _plus: Node2D
 var _t := 0.0
@@ -35,6 +36,8 @@ func _ready() -> void:
 	_sprite = BuildingSprite.new()
 	add_child(_sprite)
 	UiKit.full_rect(_sprite)
+	_view = BuildingView.new(index)
+	add_child(_view)
 	_plate = Control.new()
 	_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_plate.material = Baked.material()
@@ -58,6 +61,13 @@ func refresh() -> void:
 	var can_up := stage < Game.BUILDING_STAGES and Game.can_upgrade_building(index)
 	var st := "%d:%s:%s" % [stage, can_up, size]
 	_sprite.configure(index, stage, Vector2(size.x * 0.5, size.y * 0.5 - 10), minf(size.x, size.y) * 0.82)
+	_sprite.visible = stage <= 0
+	_view.visible = stage > 0
+	_view.position = Vector2(0, -6)
+	_view.size = Vector2(size.x, size.y - 56)
+	_view.index = index
+	if stage > 0:
+		_view.refresh()
 	if st != _state:
 		_state = st
 		_plate.queue_redraw()
@@ -98,5 +108,5 @@ func _plate_art(ci: CanvasItem, sz: Vector2, stage: int) -> void:
 	UiKit.draw_round_rect(ci, r, 12, Color("#fff7e8"))
 	ci.draw_string(f, Vector2(r.position.x + 16, r.position.y + 26), name_t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Palette.INK)
 	for i in Game.BUILDING_STAGES:
-		var p := Vector2(sz.x * 0.5 + (i - 1) * 26, sz.y - 10)
+		var p := Vector2(sz.x * 0.5 + (i - (Game.BUILDING_STAGES - 1) * 0.5) * 23, sz.y - 10)
 		Icons.draw(ci, "star" if i < stage else "star_empty", p, 24)

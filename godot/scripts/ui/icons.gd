@@ -64,6 +64,10 @@ static func draw(ci: CanvasItem, id: String, center: Vector2, size: float, rot: 
 		"speed": _speed(ci)
 		"shake": _shake(ci)
 		"help": _help(ci)
+		"shop": _shop(ci)
+		"zoom": _magnifier(ci)
+		"quest": _quest(ci)
+		"propeller": _propeller(ci)
 		_:
 			ci.draw_circle(Vector2.ZERO, 40, Color("#ff5c9a"))
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -344,6 +348,54 @@ static func _rot_draw(ci: CanvasItem, rot: float, fn: Callable) -> void:
 
 
 static var _current_xform := Transform2D.IDENTITY
+
+
+static func _shop(ci: CanvasItem) -> void:
+	rrect(ci, Rect2(-36, -14, 72, 54), 5, Color("#ffe8c2"))
+	rrect(ci, Rect2(-28, 0, 24, 40), 3, Color("#b8692e"), OL, 3)
+	rrect(ci, Rect2(4, 0, 26, 20), 3, Color("#9fe0ff"), OL, 3)
+	shape(ci, PackedVector2Array([Vector2(-36, -42), Vector2(36, -42), Vector2(46, -10), Vector2(-46, -10)]), Color.WHITE)
+	for i in 5:
+		var x0 := -36.0 + i * 14.4
+		var b0 := -46.0 + i * 18.4
+		var c := Color("#ff4d6d") if i % 2 == 0 else Color.WHITE
+		ci.draw_colored_polygon(PackedVector2Array([Vector2(x0, -42), Vector2(x0 + 14.4, -42), Vector2(b0 + 18.4, -10), Vector2(b0, -10)]), c)
+		ci.draw_circle(Vector2(b0 + 9.2, -10), 9.2, c)
+
+
+static func _magnifier(ci: CanvasItem) -> void:
+	thick_line(ci, Vector2(16, 16), Vector2(36, 36), 14, Color("#ffb347"))
+	circle(ci, Vector2(-8, -8), 32, Color("#eef1ff"))
+	circle(ci, Vector2(-8, -8), 22, Color("#8fd8ff"), OL, 3)
+	gloss(ci, Vector2(-16, -16), 8, 6, 0.8)
+
+
+static func _quest(ci: CanvasItem) -> void:
+	rrect(ci, Rect2(-34, -38, 68, 80), 9, Color("#ffb347"))
+	rrect(ci, Rect2(-26, -28, 52, 62), 4, Color("#fff7e8"), OL, 2.5)
+	rrect(ci, Rect2(-16, -47, 32, 17), 6, Color("#a9b3d6"), OL, 4)
+	for i in 3:
+		var y := -16.0 + i * 17.0
+		ci.draw_line(Vector2(-3, y), Vector2(19, y), Color("#b8a6d6"), 6)
+		if i < 2:
+			ci.draw_polyline(PackedVector2Array([Vector2(-20, y - 1), Vector2(-15, y + 5), Vector2(-8, y - 6)]), Color("#1e9a3f"), 5, true)
+		else:
+			ci.draw_arc(Vector2(-14, y), 5, 0, TAU, 12, Color("#b8a6d6"), 3)
+
+
+static func _propeller(ci: CanvasItem) -> void:
+	for i in 4:
+		var a := TAU * i / 4.0 + 0.5
+		var d := Vector2(cos(a), sin(a))
+		var n := Vector2(-d.y, d.x)
+		var pts := PackedVector2Array()
+		for k in 17:
+			var t := TAU * k / 16.0
+			if k < 16:
+				pts.append(d * (25 + cos(t) * 21) + n * (sin(t) * 12 + 4))
+		shape(ci, pts, Color("#4cb8ff") if i % 2 == 0 else Color("#ffd23f"), OL, 4)
+	circle(ci, Vector2.ZERO, 12, Color("#ff5c9a"), OL, 4)
+	gloss(ci, Vector2(-3, -4), 4, 3, 0.7)
 
 
 static func _wind(ci: CanvasItem) -> void:
