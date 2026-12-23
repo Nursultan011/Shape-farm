@@ -4,7 +4,7 @@ extends Node
 ##
 ## Godot -> RN: ready/state (профиль Game.to_public_dict()), level_start {level},
 ##   level_end {level, won, stars, score, coins}, cascade {level}, special {kind},
-##   booster {id}, reward {kind, amount}.
+##   booster {id}, reward {kind, amount}, open_url {url}.
 ## RN -> Godot: get_state, set_hud {visible}, reset, toast {text}, open_level {level}.
 ## Все входящие сообщения (кроме get_state) пересылаются сигналом message_received — их обрабатывает main.gd.
 
@@ -43,6 +43,13 @@ func send(type: String, data: Dictionary = {}) -> void:
 	if _rn == null:
 		return
 	_rn.call("emit_message", payload)
+
+
+## Открыть страницу в браузере: в приложении это делает оболочка, отдельно — сама система.
+func open_url(url: String) -> void:
+	send("open_url", {"url": url})
+	if _rn == null and DisplayServer.get_name() != "headless":
+		OS.shell_open(url)
 
 
 func send_state() -> void:

@@ -56,7 +56,8 @@ export type GodotMessage =
   | { type: 'cascade'; level: number }
   | { type: 'special'; kind: SpecialKind | string }
   | { type: 'booster'; id: BoosterId | string }
-  | { type: 'reward'; kind: string; amount: number };
+  | { type: 'reward'; kind: string; amount: number }
+  | { type: 'open_url'; url: string };
 
 export type GodotMessageType = GodotMessage['type'];
 
@@ -96,6 +97,11 @@ export function isGodotMessage(value: unknown): value is GodotMessage {
     value !== null &&
     typeof (value as { type?: unknown }).type === 'string'
   );
+}
+
+/** Из игры открываем только страницы нашего сайта. */
+export function isAllowedUrl(url: unknown): url is string {
+  return typeof url === 'string' && url.startsWith('https://dezn.group/');
 }
 
 function num(value: unknown, fallback: number): number {

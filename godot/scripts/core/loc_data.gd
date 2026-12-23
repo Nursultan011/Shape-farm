@@ -221,6 +221,7 @@ const T := {
 	"Скидка Ветряка: %d%%": ["Windmill discount: %d%%", "Descuento del aerogenerador: %d%%"],
 	"У тебя: %d": ["You have: %d", "Tienes: %d"],
 	"Обзор": ["Overview", "Vista"],
+	"Политика конфиденциальности": ["Privacy Policy", "Política de privacidad"],
 	"Планы": ["Plans", "Planes"],
 	"Проходи уровни, получай звёзды и приводи ферму в порядок!": ["Beat levels, earn stars and fix up your farm!", "¡Supera niveles, gana estrellas y arregla tu granja!"],
 	"Все открытые участки в полном порядке!": ["Every open plot is in perfect shape!", "¡Todas las parcelas abiertas están impecables!"],

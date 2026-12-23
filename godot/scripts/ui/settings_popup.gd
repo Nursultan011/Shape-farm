@@ -1,9 +1,11 @@
 class_name SettingsPopup
 extends GamePopup
-## Настройки: звук, музыка, тряска, скорость анимаций, язык, сброс прогресса (с подтверждением).
+## Настройки: звук, музыка, тряска, скорость анимаций, язык, политика, сброс прогресса (с подтверждением).
 
 signal reset_confirmed
 signal language_picked(code: String)
+
+const PRIVACY_URL := "https://dezn.group/shape-farm/privacy/"
 
 var _speed_buttons: Dictionary = {}
 
@@ -75,6 +77,8 @@ func _build() -> void:
 	add_spacer(6)
 	var reset := add_button(Loc.t("Сбросить прогресс"), "red", _ask_reset, "restart", 26, 80)
 	reset.name = "ResetButton"
+	var privacy := add_button(Loc.t("Политика конфиденциальности"), "blue", func() -> void: Bridge.open_url(PRIVACY_URL), "", 24, 72)
+	privacy.name = "PrivacyButton"
 	add_text(Loc.t("Shape Farm: Match Party · жизни бесконечны"), 18, Palette.INK_SOFT)
 
 

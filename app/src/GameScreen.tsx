@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, Vibration, View } from 'react-native';
+import { AppState, Linking, StyleSheet, Vibration, View } from 'react-native';
 import { GodotView, GodotViewRef } from 'react-native-godot';
-import { GodotMessage, Profile, EMPTY_PROFILE, RnMessage, isGodotMessage, profileFrom } from './bridge';
+import { GodotMessage, Profile, EMPTY_PROFILE, RnMessage, isAllowedUrl, isGodotMessage, profileFrom } from './bridge';
 import { createHapticGate, hapticPatternFor } from './haptics';
 import { Splash } from './components/Splash';
 import { colors } from './theme';
@@ -37,6 +37,11 @@ export function GameScreen() {
         profile.current = profileFrom(msg);
         // "state" в ответ на get_state тоже значит, что игра живая ("ready" мог уйти раньше подписки).
         setReady(true);
+        return;
+      }
+
+      if (msg.type === 'open_url') {
+        if (isAllowedUrl(msg.url)) Linking.openURL(msg.url).catch(() => {});
         return;
       }
 
