@@ -17,6 +17,7 @@ var sent_log: Array[Dictionary] = []
 const LOG_LIMIT := 64
 
 var _state_queued := false
+var _last_vibration := -1000
 
 
 func _ready() -> void:
@@ -41,6 +42,7 @@ func send(type: String, data: Dictionary = {}) -> void:
 	if sent_log.size() > LOG_LIMIT:
 		sent_log.pop_front()
 	if _rn == null:
+		_vibrate(payload)
 		return
 	_rn.call("emit_message", payload)
 
@@ -50,6 +52,22 @@ func open_url(url: String) -> void:
 	send("open_url", {"url": url})
 	if _rn == null and DisplayServer.get_name() != "headless":
 		OS.shell_open(url)
+
+
+## Android-сборка идёт без оболочки, поэтому вибрирует сама — по тем же правилам, что app/src/haptics.ts.
+func _vibrate(msg: Dictionary) -> void:
+	if not OS.has_feature("android"):
+		return
+	var ms := 0
+	match String(msg["type"]):
+		"cascade": ms = 18 if int(msg.get("level", 0)) >= 3 else 0
+		"special": ms = 40 if String(msg.get("kind", "")) in ["bomb", "big_bomb", "rainbow", "mega"] else 0
+		"level_end": ms = 140 if bool(msg.get("won", false)) else 0
+	var now := Time.get_ticks_msec()
+	if ms == 0 or (ms < 100 and now - _last_vibration < 350):
+		return
+	_last_vibration = now
+	Input.vibrate_handheld(ms)
 
 
 func send_state() -> void:

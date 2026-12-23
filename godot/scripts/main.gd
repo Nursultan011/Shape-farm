@@ -524,13 +524,26 @@ func _exit_tree() -> void:
 		get_tree().paused = false
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		go_back()
+
+
 func _unhandled_input(ev: InputEvent) -> void:
-	# «Назад» на Android / Esc: закрыть попап, иначе пауза/карта.
 	if ev.is_action_pressed("ui_cancel"):
-		var p := top_popup()
-		if p != null and p.closable:
+		go_back()
+
+
+## «Назад» на Android / Esc: закрыть попап, иначе пауза или карта, а с карты — свернуть игру.
+func go_back() -> void:
+	var p := top_popup()
+	if p != null:
+		if p.closable:
 			p.close(null)
-		elif current == "level" and p == null:
-			_on_pause()
-		elif current == "farm":
-			show_map()
+	elif current == "level":
+		_on_pause()
+	elif current == "farm":
+		show_map()
+	elif current == "map" and OS.has_feature("android"):
+		Game.save_game()
+		get_tree().quit()

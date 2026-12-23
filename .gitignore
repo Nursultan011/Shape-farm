@@ -14,3 +14,8 @@ app/android/app/build/
 app/android/.gradle/
 
 .DS_Store
+
+# Android: ключ подписи и сборки
+*.jks
+*.aab
+*.apk

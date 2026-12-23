@@ -19,6 +19,10 @@ config/description="Яркая match-3 головоломка на ферме ф
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.5", "Mobile")
 config/icon="res://art/logo.png"
+config/quit_on_go_back=false
+boot_splash/bg_color=Color(0.37, 0.83, 1, 1)
+boot_splash/image="res://art/splash.png"
+boot_splash/fullsize=false
 
 [autoload]
 

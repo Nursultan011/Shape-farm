@@ -145,6 +145,13 @@ Bundle id — `dezn.group.shapefarm`.
 
 Проверка: `npm run typecheck && npm test`.
 
+### Android (AAB для Google Play)
+
+react-native-godot 0.0.13 не поддерживает Android, поэтому Android-версия собирается самим Godot, без React Native
+(папка `app/android` не используется). Сборка — `tools/android/build-aab.sh`, настройки — пресет «Android» в `export_presets.cfg`
+(номер `version/code` нужно увеличивать для каждой загрузки в Google Play). Пакет — `dezn.group.shapefarm`.
+Ключ подписи `upload.jks` и пароль в репозиторий не кладём.
+
 ### TestFlight через GitHub Actions
 
 Workflow `.github/workflows/testflight.yml` собирает `game.pck`, ставит поды, архивирует приложение и выгружает его в App Store Connect.
