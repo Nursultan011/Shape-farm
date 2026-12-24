@@ -339,8 +339,9 @@ func _run() -> void:
 	sp._set_speed(2.0)
 	check(is_equal_approx(Game.anim_speed(), 2.0), "скорость анимаций x2")
 	await _shot("10_settings", 20)
-	_press(sp.find_child("PrivacyButton", true, false) as BaseButton)
-	check(Bridge.sent_log.back() == {"url": SettingsPopup.PRIVACY_URL, "type": "open_url"}, "политика конфиденциальности открывается")
+	for l in SettingsPopup.LINKS:
+		_press(sp.find_child(l[0], true, false) as BaseButton)
+		check(Bridge.sent_log.back() == {"url": l[2], "type": "open_url"}, "открывается %s" % l[2])
 	sp._set_speed(1.0)
 	main.close_all_popups()
 

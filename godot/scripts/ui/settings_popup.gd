@@ -1,11 +1,18 @@
 class_name SettingsPopup
 extends GamePopup
-## Настройки: звук, музыка, тряска, скорость анимаций, язык, политика, сброс прогресса (с подтверждением).
+## Настройки: звук, музыка, тряска, скорость анимаций, язык, документы на сайте, сброс прогресса (с подтверждением).
 
 signal reset_confirmed
 signal language_picked(code: String)
 
-const PRIVACY_URL := "https://dezn.group/shape-farm/privacy/"
+const SITE := "https://dezn.group/shape-farm/"
+## Страницы сайта: [имя кнопки, подпись, адрес].
+const LINKS := [
+	["SupportButton", "Поддержка", SITE],
+	["PrivacyButton", "Конфиденциальность", SITE + "privacy/"],
+	["TermsButton", "Условия", SITE + "terms/"],
+	["DeleteDataButton", "Удаление данных", SITE + "delete-data/"],
+]
 
 var _speed_buttons: Dictionary = {}
 
@@ -77,8 +84,19 @@ func _build() -> void:
 	add_spacer(6)
 	var reset := add_button(Loc.t("Сбросить прогресс"), "red", _ask_reset, "restart", 26, 80)
 	reset.name = "ResetButton"
-	var privacy := add_button(Loc.t("Политика конфиденциальности"), "blue", func() -> void: Bridge.open_url(PRIVACY_URL), "", 24, 72)
-	privacy.name = "PrivacyButton"
+	add_text(Loc.t("Помощь и документы"), 26, Palette.INK)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 8)
+	for l in LINKS:
+		var b := UiKit.button(Loc.t(String(l[1])), "blue", 21, "", Vector2(0, 66))
+		b.name = String(l[0])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var url := String(l[2])
+		b.pressed.connect(func() -> void: Bridge.open_url(url))
+		grid.add_child(b)
+	content.add_child(grid)
 	add_text(Loc.t("Shape Farm: Match Party · жизни бесконечны"), 18, Palette.INK_SOFT)
 
 
